@@ -1,0 +1,12 @@
+method: post
+url: http://localhost:24832/api/ST_Department
+parameters:
+  header:
+    - name: Authorization
+      value: Bearer
+        eyJhbGciOiJodHRwOi8vd3d3LnczLm9yZy8yMDAxLzA0L3htbGRzaWctbW9yZSNobWFjLXNoYTI1NiIsInR5cCI6IkpXVCJ9.eyJodHRwOi8vc2NoZW1hcy54bWxzb2FwLm9yZy93cy8yMDA1LzA1L2lkZW50aXR5L2NsYWltcy9uYW1lIjoiYWRtaW4iLCJodHRwOi8vc2NoZW1hcy5taWNyb3NvZnQuY29tL3dzLzIwMDgvMDYvaWRlbnRpdHkvY2xhaW1zL3JvbGUiOiJVc2VyIiwiZXhwIjoxNzgwMDM3NzY2LCJpc3MiOiJNeVdlYkFQSSIsImF1ZCI6Ik15V2ViQVBJQ2xpZW50In0.CtdaldW4mhKm81WGYAuOIbiSZq1pUiwLkqfeEtJVodg
+requestBody:
+  type: application/json
+  data: "{\"Dept_No\":\"\",\"Dept_Name\":\"市场部\",\"Dept_Chief\":\"与昂\",\"Dept_Tel\
+    phone\":\"\",\"Dept_Sort\":1,\"Dept_Duty\":\"\",\"Is_Del\":false,\"Dept_Tot\
+    al\":0,\"Create_Time\":\"2026-05-29\"}\r\n"

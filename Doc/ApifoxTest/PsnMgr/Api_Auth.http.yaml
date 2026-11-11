@@ -1,0 +1,11 @@
+method: post
+url: http://localhost:24832/api/auth/login
+requestBody:
+  type: application/json
+  data: "{\r
+
+    \  \"Username\": \"admin\",\r
+
+    \  \"Password\": \"123456\"\r
+
+    }"

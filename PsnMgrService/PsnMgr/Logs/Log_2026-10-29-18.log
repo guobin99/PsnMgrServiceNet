@@ -1,0 +1,216 @@
+2026-10-29 18:18:51,974 [76] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/message/list?page=1 | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:18:51,975 [70] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/account/rechargerecords?bgn=&end= | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:18:51,974 [77] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/canteen/myorders?bgn=&end=&byMealDate=false | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:18:51,976 [79] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/attapply/list | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:18:51,975 [62] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/leave/list | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:18:51,988 [69] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/visitor/list | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:18:52,000 [62] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:18:52,000 [76] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:18:52,000 [69] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:18:52,000 [77] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:18:52,000 [70] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:18:52,000 [79] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:18:52,369 [70] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:18:52,369 [70] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/account/rechargerecords?bgn=&end= - Status: 200 - Duration: 357ms
+2026-10-29 18:18:52,382 [72] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/auth/profile | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:18:52,382 [72] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:18:52,766 [62] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:18:52,766 [62] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/leave/list - Status: 200 - Duration: 785ms
+2026-10-29 18:18:52,770 [76] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:18:52,770 [76] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/message/list?page=1 - Status: 200 - Duration: 792ms
+2026-10-29 18:18:52,850 [76] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/face/status | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:18:52,850 [76] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:18:52,859 [86] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/account/rechargerecords?bgn=&end= | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:18:52,859 [86] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:18:52,897 [79] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:18:52,897 [79] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/attapply/list - Status: 200 - Duration: 885ms
+2026-10-29 18:18:52,941 [86] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:18:52,941 [86] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/account/rechargerecords?bgn=&end= - Status: 200 - Duration: 83ms
+2026-10-29 18:18:52,943 [64] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/leave/list | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:18:52,944 [64] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:18:52,953 [79] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/message/list?page=1 | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:18:52,953 [79] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:18:53,063 [72] DEBUG PsnMgr.ApiLogHandler - Response Body: {"personId":22,"personNo":"JSNTA015","name":"严丽","cardNo":"1015","idNumber":"350423198510201519","mobile":"13194071609","department":"财务资产部","title":"","balance":1176.2000,"cardState":0,"cardNewDate":"2017-03-02","cardValidDate":"2027-02-28","openIdBound":true,"unionIdBound":false,"updateTime":"2026-10-29 17:39"}
+2026-10-29 18:18:53,063 [72] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/auth/profile - Status: 200 - Duration: 608ms
+2026-10-29 18:18:53,063 [64] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:18:53,063 [64] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/leave/list - Status: 200 - Duration: 118ms
+2026-10-29 18:18:53,076 [64] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/attapply/list | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:18:53,077 [64] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:18:53,110 [72] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/auth/profile | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:18:53,110 [72] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:18:53,143 [79] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:18:53,143 [79] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/message/list?page=1 - Status: 200 - Duration: 190ms
+2026-10-29 18:18:53,288 [69] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:18:53,288 [69] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/visitor/list - Status: 200 - Duration: 1295ms
+2026-10-29 18:18:53,334 [79] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/visitor/list | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:18:53,334 [79] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:18:53,334 [64] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:18:53,334 [64] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/attapply/list - Status: 200 - Duration: 257ms
+2026-10-29 18:18:53,371 [72] DEBUG PsnMgr.ApiLogHandler - Response Body: {"personId":22,"personNo":"JSNTA015","name":"严丽","cardNo":"1015","idNumber":"350423198510201519","mobile":"13194071609","department":"财务资产部","title":"","balance":1176.2000,"cardState":0,"cardNewDate":"2017-03-02","cardValidDate":"2027-02-28","openIdBound":true,"unionIdBound":false,"updateTime":"2026-10-29 17:39"}
+2026-10-29 18:18:53,371 [72] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/auth/profile - Status: 200 - Duration: 261ms
+2026-10-29 18:18:53,417 [79] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:18:53,417 [79] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/visitor/list - Status: 200 - Duration: 83ms
+2026-10-29 18:18:53,458 [76] DEBUG PsnMgr.ApiLogHandler - Response Body: {"collected":false,"status":"none","hasPhoto":false,"photo":"","updateTime":""}
+2026-10-29 18:18:53,458 [76] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/face/status - Status: 200 - Duration: 605ms
+2026-10-29 18:18:53,468 [69] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/face/status | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:18:53,468 [69] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:18:53,545 [69] DEBUG PsnMgr.ApiLogHandler - Response Body: {"collected":false,"status":"none","hasPhoto":false,"photo":"","updateTime":""}
+2026-10-29 18:18:53,545 [69] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/face/status - Status: 200 - Duration: 76ms
+2026-10-29 18:18:53,629 [77] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:18:53,630 [77] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/canteen/myorders?bgn=&end=&byMealDate=false - Status: 200 - Duration: 1655ms
+2026-10-29 18:18:53,639 [69] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/canteen/myorders?bgn=&end=&byMealDate=false | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:18:53,639 [69] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:18:54,039 [69] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:18:54,039 [69] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/canteen/myorders?bgn=&end=&byMealDate=false - Status: 200 - Duration: 399ms
+2026-10-29 18:18:56,713 [72] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/canteen/today | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:18:56,713 [72] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:18:57,297 [72] DEBUG PsnMgr.ApiLogHandler - Response Body: {"date":"2026-10-29","week":4,"weekText":"周四","areaNo":"SF01","areaName":"食堂售饭","repastNo":"003","repastName":"晚餐","timeRange":"16:01-22:00","byDate":false,"canOrder":false,"orderDays":0,"dcEndTime":"15:00","latestOrderDate":"2026-10-30","latestDeadlineText":"2026-10-30 15:00","orderTip":"已过订餐截止时间（10-29 15:00），无法预订 2026-10-29 的餐","dishes":[{"wareId":3,"name":"番茄炒蛋","price":8.0000,"unit":"份","typeName":"半荤","remark":"","orderCopies":72,"orderedCopies":0,"remainCopies":72},{"wareId":1,"name":"红烧肉","price":12.0000,"unit":"份","typeName":"荤菜","remark":"","orderCopies":63,"orderedCopies":0,"remainCopies":63},{"wareId":2,"name":"清炒时蔬","price":6.0000,"unit":"份","typeName":"素菜","remark":"","orderCopies":80,"orderedCopies":0,"remainCopies":80}]}
+2026-10-29 18:18:57,297 [72] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/canteen/today - Status: 200 - Duration: 582ms
+2026-10-29 18:18:57,306 [79] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/canteen/today | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:18:57,306 [79] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:18:57,890 [79] DEBUG PsnMgr.ApiLogHandler - Response Body: {"date":"2026-10-29","week":4,"weekText":"周四","areaNo":"SF01","areaName":"食堂售饭","repastNo":"003","repastName":"晚餐","timeRange":"16:01-22:00","byDate":false,"canOrder":false,"orderDays":0,"dcEndTime":"15:00","latestOrderDate":"2026-10-30","latestDeadlineText":"2026-10-30 15:00","orderTip":"已过订餐截止时间（10-29 15:00），无法预订 2026-10-29 的餐","dishes":[{"wareId":3,"name":"番茄炒蛋","price":8.0000,"unit":"份","typeName":"半荤","remark":"","orderCopies":72,"orderedCopies":0,"remainCopies":72},{"wareId":1,"name":"红烧肉","price":12.0000,"unit":"份","typeName":"荤菜","remark":"","orderCopies":63,"orderedCopies":0,"remainCopies":63},{"wareId":2,"name":"清炒时蔬","price":6.0000,"unit":"份","typeName":"素菜","remark":"","orderCopies":80,"orderedCopies":0,"remainCopies":80}]}
+2026-10-29 18:18:57,890 [79] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/canteen/today - Status: 200 - Duration: 583ms
+2026-10-29 18:19:00,154 [77] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/canteen/today | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:19:00,154 [77] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:19:00,747 [77] DEBUG PsnMgr.ApiLogHandler - Response Body: {"date":"2026-10-29","week":4,"weekText":"周四","areaNo":"SF01","areaName":"食堂售饭","repastNo":"003","repastName":"晚餐","timeRange":"16:01-22:00","byDate":false,"canOrder":false,"orderDays":0,"dcEndTime":"15:00","latestOrderDate":"2026-10-30","latestDeadlineText":"2026-10-30 15:00","orderTip":"已过订餐截止时间（10-29 15:00），无法预订 2026-10-29 的餐","dishes":[{"wareId":3,"name":"番茄炒蛋","price":8.0000,"unit":"份","typeName":"半荤","remark":"","orderCopies":72,"orderedCopies":0,"remainCopies":72},{"wareId":1,"name":"红烧肉","price":12.0000,"unit":"份","typeName":"荤菜","remark":"","orderCopies":63,"orderedCopies":0,"remainCopies":63},{"wareId":2,"name":"清炒时蔬","price":6.0000,"unit":"份","typeName":"素菜","remark":"","orderCopies":80,"orderedCopies":0,"remainCopies":80}]}
+2026-10-29 18:19:00,747 [77] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/canteen/today - Status: 200 - Duration: 593ms
+2026-10-29 18:19:00,758 [77] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/canteen/today | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:19:00,758 [77] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:19:01,312 [77] DEBUG PsnMgr.ApiLogHandler - Response Body: {"date":"2026-10-29","week":4,"weekText":"周四","areaNo":"SF01","areaName":"食堂售饭","repastNo":"003","repastName":"晚餐","timeRange":"16:01-22:00","byDate":false,"canOrder":false,"orderDays":0,"dcEndTime":"15:00","latestOrderDate":"2026-10-30","latestDeadlineText":"2026-10-30 15:00","orderTip":"已过订餐截止时间（10-29 15:00），无法预订 2026-10-29 的餐","dishes":[{"wareId":3,"name":"番茄炒蛋","price":8.0000,"unit":"份","typeName":"半荤","remark":"","orderCopies":72,"orderedCopies":0,"remainCopies":72},{"wareId":1,"name":"红烧肉","price":12.0000,"unit":"份","typeName":"荤菜","remark":"","orderCopies":63,"orderedCopies":0,"remainCopies":63},{"wareId":2,"name":"清炒时蔬","price":6.0000,"unit":"份","typeName":"素菜","remark":"","orderCopies":80,"orderedCopies":0,"remainCopies":80}]}
+2026-10-29 18:19:01,312 [77] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/canteen/today - Status: 200 - Duration: 552ms
+2026-10-29 18:19:03,826 [86] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/canteen/today | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:19:03,826 [86] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:19:04,368 [86] DEBUG PsnMgr.ApiLogHandler - Response Body: {"date":"2026-10-29","week":4,"weekText":"周四","areaNo":"SF01","areaName":"食堂售饭","repastNo":"003","repastName":"晚餐","timeRange":"16:01-22:00","byDate":false,"canOrder":false,"orderDays":0,"dcEndTime":"15:00","latestOrderDate":"2026-10-30","latestDeadlineText":"2026-10-30 15:00","orderTip":"已过订餐截止时间（10-29 15:00），无法预订 2026-10-29 的餐","dishes":[{"wareId":3,"name":"番茄炒蛋","price":8.0000,"unit":"份","typeName":"半荤","remark":"","orderCopies":72,"orderedCopies":0,"remainCopies":72},{"wareId":1,"name":"红烧肉","price":12.0000,"unit":"份","typeName":"荤菜","remark":"","orderCopies":63,"orderedCopies":0,"remainCopies":63},{"wareId":2,"name":"清炒时蔬","price":6.0000,"unit":"份","typeName":"素菜","remark":"","orderCopies":80,"orderedCopies":0,"remainCopies":80}]}
+2026-10-29 18:19:04,368 [86] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/canteen/today - Status: 200 - Duration: 542ms
+2026-10-29 18:19:04,380 [72] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/canteen/today | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:19:04,381 [72] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:19:04,967 [72] DEBUG PsnMgr.ApiLogHandler - Response Body: {"date":"2026-10-29","week":4,"weekText":"周四","areaNo":"SF01","areaName":"食堂售饭","repastNo":"003","repastName":"晚餐","timeRange":"16:01-22:00","byDate":false,"canOrder":false,"orderDays":0,"dcEndTime":"15:00","latestOrderDate":"2026-10-30","latestDeadlineText":"2026-10-30 15:00","orderTip":"已过订餐截止时间（10-29 15:00），无法预订 2026-10-29 的餐","dishes":[{"wareId":3,"name":"番茄炒蛋","price":8.0000,"unit":"份","typeName":"半荤","remark":"","orderCopies":72,"orderedCopies":0,"remainCopies":72},{"wareId":1,"name":"红烧肉","price":12.0000,"unit":"份","typeName":"荤菜","remark":"","orderCopies":63,"orderedCopies":0,"remainCopies":63},{"wareId":2,"name":"清炒时蔬","price":6.0000,"unit":"份","typeName":"素菜","remark":"","orderCopies":80,"orderedCopies":0,"remainCopies":80}]}
+2026-10-29 18:19:04,967 [72] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/canteen/today - Status: 200 - Duration: 586ms
+2026-10-29 18:24:10,510 [59] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/leave/list | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:24:10,511 [59] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:24:10,511 [71] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/auth/profile | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:24:10,511 [71] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:24:10,560 [79] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/attapply/list | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:24:10,560 [62] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/visitor/list | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:24:10,591 [62] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:24:10,597 [79] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:24:10,599 [63] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/account/rechargerecords?bgn=&end= | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:24:10,631 [63] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:24:10,729 [70] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/canteen/myorders?bgn=&end=&byMealDate=false | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:24:10,729 [59] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:24:10,729 [59] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/leave/list - Status: 200 - Duration: 219ms
+2026-10-29 18:24:10,729 [70] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:24:10,846 [62] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:24:10,846 [62] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/visitor/list - Status: 200 - Duration: 285ms
+2026-10-29 18:24:10,847 [68] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/face/status | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:24:10,847 [68] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:24:10,847 [63] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:24:10,847 [63] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/account/rechargerecords?bgn=&end= - Status: 200 - Duration: 247ms
+2026-10-29 18:24:10,955 [79] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:24:10,955 [79] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/attapply/list - Status: 200 - Duration: 362ms
+2026-10-29 18:24:10,963 [71] DEBUG PsnMgr.ApiLogHandler - Response Body: {"personId":22,"personNo":"JSNTA015","name":"严丽","cardNo":"1015","idNumber":"350423198510201519","mobile":"13194071609","department":"财务资产部","title":"","balance":1176.2000,"cardState":0,"cardNewDate":"2017-03-02","cardValidDate":"2027-02-28","openIdBound":true,"unionIdBound":false,"updateTime":"2026-10-29 17:39"}
+2026-10-29 18:24:10,963 [71] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/auth/profile - Status: 200 - Duration: 444ms
+2026-10-29 18:24:11,004 [58] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/message/list?page=1 | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:24:11,004 [58] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:24:11,013 [68] DEBUG PsnMgr.ApiLogHandler - Response Body: {"collected":false,"status":"none","hasPhoto":false,"photo":"","updateTime":""}
+2026-10-29 18:24:11,013 [68] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/face/status - Status: 200 - Duration: 161ms
+2026-10-29 18:24:11,020 [59] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/leave/list | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:24:11,020 [59] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:24:11,097 [71] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/visitor/list | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:24:11,097 [62] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/account/rechargerecords?bgn=&end= | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:24:11,097 [71] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:24:11,097 [62] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:24:11,132 [58] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:24:11,172 [58] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/message/list?page=1 - Status: 200 - Duration: 128ms
+2026-10-29 18:24:11,172 [59] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:24:11,172 [59] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/leave/list - Status: 200 - Duration: 152ms
+2026-10-29 18:24:11,179 [79] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/attapply/list | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:24:11,180 [79] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:24:11,220 [62] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:24:11,220 [62] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/account/rechargerecords?bgn=&end= - Status: 200 - Duration: 122ms
+2026-10-29 18:24:11,263 [71] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:24:11,263 [71] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/visitor/list - Status: 200 - Duration: 165ms
+2026-10-29 18:24:11,277 [62] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/message/list?page=1 | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:24:11,277 [62] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:24:11,278 [68] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/face/status | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:24:11,278 [68] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:24:11,457 [62] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:24:11,457 [62] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/message/list?page=1 - Status: 200 - Duration: 179ms
+2026-10-29 18:24:11,458 [70] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:24:11,458 [70] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/canteen/myorders?bgn=&end=&byMealDate=false - Status: 200 - Duration: 728ms
+2026-10-29 18:24:11,467 [59] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/auth/profile | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:24:11,467 [59] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:24:11,471 [60] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/canteen/myorders?bgn=&end=&byMealDate=false | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:24:11,471 [60] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:24:11,506 [68] DEBUG PsnMgr.ApiLogHandler - Response Body: {"collected":false,"status":"none","hasPhoto":false,"photo":"","updateTime":""}
+2026-10-29 18:24:11,506 [68] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/face/status - Status: 200 - Duration: 228ms
+2026-10-29 18:24:11,508 [79] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:24:11,508 [79] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/attapply/list - Status: 200 - Duration: 329ms
+2026-10-29 18:24:11,704 [59] DEBUG PsnMgr.ApiLogHandler - Response Body: {"personId":22,"personNo":"JSNTA015","name":"严丽","cardNo":"1015","idNumber":"350423198510201519","mobile":"13194071609","department":"财务资产部","title":"","balance":1176.2000,"cardState":0,"cardNewDate":"2017-03-02","cardValidDate":"2027-02-28","openIdBound":true,"unionIdBound":false,"updateTime":"2026-10-29 17:39"}
+2026-10-29 18:24:11,705 [59] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/auth/profile - Status: 200 - Duration: 236ms
+2026-10-29 18:24:11,898 [60] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:24:11,898 [60] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/canteen/myorders?bgn=&end=&byMealDate=false - Status: 200 - Duration: 426ms
+2026-10-29 18:28:09,749 [56] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/attapply/list | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:28:09,750 [55] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/auth/profile | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:28:09,750 [56] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:28:09,750 [55] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:28:09,749 [66] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/account/rechargerecords?bgn=&end= | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:28:09,749 [68] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/canteen/myorders?bgn=&end=&byMealDate=false | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:28:09,750 [68] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:28:09,751 [66] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:28:09,765 [61] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/visitor/list | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:28:09,765 [61] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:28:09,765 [54] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/face/status | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:28:09,765 [54] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:28:10,131 [61] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:28:10,131 [61] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/visitor/list - Status: 200 - Duration: 366ms
+2026-10-29 18:28:10,214 [51] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/leave/list | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:28:10,214 [51] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:28:10,229 [66] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:28:10,229 [66] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/account/rechargerecords?bgn=&end= - Status: 200 - Duration: 479ms
+2026-10-29 18:28:10,341 [53] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/message/list?page=1 | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:28:10,342 [53] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:28:10,386 [54] DEBUG PsnMgr.ApiLogHandler - Response Body: {"collected":false,"status":"none","hasPhoto":false,"photo":"","updateTime":""}
+2026-10-29 18:28:10,386 [54] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/face/status - Status: 200 - Duration: 620ms
+2026-10-29 18:28:10,453 [53] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:28:10,453 [53] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/message/list?page=1 - Status: 200 - Duration: 112ms
+2026-10-29 18:28:10,565 [61] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/account/rechargerecords?bgn=&end= | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:28:10,565 [56] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:28:10,598 [56] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/attapply/list - Status: 200 - Duration: 815ms
+2026-10-29 18:28:10,598 [61] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:28:10,599 [66] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/visitor/list | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:28:10,599 [66] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:28:10,631 [55] DEBUG PsnMgr.ApiLogHandler - Response Body: {"personId":22,"personNo":"JSNTA015","name":"严丽","cardNo":"1015","idNumber":"350423198510201519","mobile":"13194071609","department":"财务资产部","title":"","balance":1176.2000,"cardState":0,"cardNewDate":"2017-03-02","cardValidDate":"2027-02-28","openIdBound":true,"unionIdBound":false,"updateTime":"2026-10-29 17:39"}
+2026-10-29 18:28:10,631 [55] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/auth/profile - Status: 200 - Duration: 881ms
+2026-10-29 18:28:10,739 [61] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:28:10,739 [61] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/account/rechargerecords?bgn=&end= - Status: 200 - Duration: 173ms
+2026-10-29 18:28:10,740 [56] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/face/status | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:28:10,740 [56] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:28:10,751 [61] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/attapply/list | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:28:10,752 [48] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/message/list?page=1 | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:28:10,752 [48] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:28:10,752 [61] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:28:10,752 [66] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:28:10,752 [66] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/visitor/list - Status: 200 - Duration: 153ms
+2026-10-29 18:28:10,786 [51] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:28:10,786 [51] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/leave/list - Status: 200 - Duration: 571ms
+2026-10-29 18:28:10,891 [48] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:28:10,891 [48] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/message/list?page=1 - Status: 200 - Duration: 140ms
+2026-10-29 18:28:10,961 [53] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/auth/profile | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:28:10,961 [53] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:28:10,963 [56] DEBUG PsnMgr.ApiLogHandler - Response Body: {"collected":false,"status":"none","hasPhoto":false,"photo":"","updateTime":""}
+2026-10-29 18:28:10,964 [56] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/face/status - Status: 200 - Duration: 223ms
+2026-10-29 18:28:11,037 [68] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:28:11,038 [68] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/canteen/myorders?bgn=&end=&byMealDate=false - Status: 200 - Duration: 1287ms
+2026-10-29 18:28:11,038 [55] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/leave/list | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:28:11,039 [55] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:28:11,081 [68] INFO  PsnMgr.ApiLogHandler - Request Start: GET http://localhost:24832/api/m/canteen/myorders?bgn=&end=&byMealDate=false | IP: ::1 | User: JSNTA015 | UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0
+2026-10-29 18:28:11,081 [68] DEBUG PsnMgr.ApiLogHandler - Request Body: 
+2026-10-29 18:28:11,115 [61] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:28:11,115 [61] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/attapply/list - Status: 200 - Duration: 363ms
+2026-10-29 18:28:11,188 [55] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:28:11,188 [55] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/leave/list - Status: 200 - Duration: 148ms
+2026-10-29 18:28:11,232 [53] DEBUG PsnMgr.ApiLogHandler - Response Body: {"personId":22,"personNo":"JSNTA015","name":"严丽","cardNo":"1015","idNumber":"350423198510201519","mobile":"13194071609","department":"财务资产部","title":"","balance":1176.2000,"cardState":0,"cardNewDate":"2017-03-02","cardValidDate":"2027-02-28","openIdBound":true,"unionIdBound":false,"updateTime":"2026-10-29 17:39"}
+2026-10-29 18:28:11,232 [53] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/auth/profile - Status: 200 - Duration: 270ms
+2026-10-29 18:28:11,513 [68] DEBUG PsnMgr.ApiLogHandler - Response Body: []
+2026-10-29 18:28:11,513 [68] INFO  PsnMgr.ApiLogHandler - Request End: GET http://localhost:24832/api/m/canteen/myorders?bgn=&end=&byMealDate=false - Status: 200 - Duration: 432ms
