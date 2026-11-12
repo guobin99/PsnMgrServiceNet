@@ -7,16 +7,16 @@
       "RelativeMoniker": "D:0:0:{4F6AECF3-B382-48C2-82CF-76396B91BB4B}|PsnMgr\\PsnMgrService.csproj|solutionrelative:psnmgr\\controllers\\microapi\\mobilevisitorcontroller.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     },
     {
-      "AbsoluteMoniker": "D:0:0:{4F6AECF3-B382-48C2-82CF-76396B91BB4B}|PsnMgr\\PsnMgrService.csproj|e:\\zhimen\\2026ant\\psnmgrservice(net)\\psnmgrservice\\psnmgr\\app_data\\update.sql||{CC5D8DF0-88F4-4BB2-9DBB-B48CEE65C30A}",
-      "RelativeMoniker": "D:0:0:{4F6AECF3-B382-48C2-82CF-76396B91BB4B}|PsnMgr\\PsnMgrService.csproj|solutionrelative:psnmgr\\app_data\\update.sql||{CC5D8DF0-88F4-4BB2-9DBB-B48CEE65C30A}"
+      "AbsoluteMoniker": "D:0:0:{4F6AECF3-B382-48C2-82CF-76396B91BB4B}|PsnMgr\\PsnMgrService.csproj|E:\\zhimen\\2026Ant\\PsnMgrService(Net)\\PsnMgrService\\psnmgr\\controllers\\microapi\\mobilequerycontroller.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{4F6AECF3-B382-48C2-82CF-76396B91BB4B}|PsnMgr\\PsnMgrService.csproj|solutionrelative:psnmgr\\controllers\\microapi\\mobilequerycontroller.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     },
     {
-      "AbsoluteMoniker": "D:0:0:{4F6AECF3-B382-48C2-82CF-76396B91BB4B}|PsnMgr\\PsnMgrService.csproj|e:\\zhimen\\2026ant\\psnmgrservice(net)\\psnmgrservice\\psnmgr\\controllers\\microapi\\visitorcardpool.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "AbsoluteMoniker": "D:0:0:{4F6AECF3-B382-48C2-82CF-76396B91BB4B}|PsnMgr\\PsnMgrService.csproj|E:\\zhimen\\2026Ant\\PsnMgrService(Net)\\PsnMgrService\\psnmgr\\controllers\\microapi\\visitorcardpool.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
       "RelativeMoniker": "D:0:0:{4F6AECF3-B382-48C2-82CF-76396B91BB4B}|PsnMgr\\PsnMgrService.csproj|solutionrelative:psnmgr\\controllers\\microapi\\visitorcardpool.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     },
     {
-      "AbsoluteMoniker": "D:0:0:{4F6AECF3-B382-48C2-82CF-76396B91BB4B}|PsnMgr\\PsnMgrService.csproj|e:\\zhimen\\2026ant\\psnmgrservice(net)\\psnmgrservice\\psnmgr\\app_data\\update.sql||{CC5D8DF0-88F4-4BB2-9DBB-B48CEE65C30A}|CodeFrame",
-      "RelativeMoniker": "D:0:0:{4F6AECF3-B382-48C2-82CF-76396B91BB4B}|PsnMgr\\PsnMgrService.csproj|solutionrelative:psnmgr\\app_data\\update.sql||{CC5D8DF0-88F4-4BB2-9DBB-B48CEE65C30A}|CodeFrame"
+      "AbsoluteMoniker": "D:0:0:{4F6AECF3-B382-48C2-82CF-76396B91BB4B}|PsnMgr\\PsnMgrService.csproj|E:\\zhimen\\2026Ant\\PsnMgrService(Net)\\PsnMgrService\\psnmgr\\app_data\\update.sql||{CC5D8DF0-88F4-4BB2-9DBB-B48CEE65C30A}",
+      "RelativeMoniker": "D:0:0:{4F6AECF3-B382-48C2-82CF-76396B91BB4B}|PsnMgr\\PsnMgrService.csproj|solutionrelative:psnmgr\\app_data\\update.sql||{CC5D8DF0-88F4-4BB2-9DBB-B48CEE65C30A}"
     }
   ],
   "DocumentGroupContainers": [
@@ -26,7 +26,7 @@
       "DocumentGroups": [
         {
           "DockedWidth": 1026,
-          "SelectedChildIndex": 7,
+          "SelectedChildIndex": 8,
           "Children": [
             {
               "$type": "Bookmark",
@@ -58,13 +58,26 @@
             },
             {
               "$type": "Document",
+              "DocumentIndex": 1,
+              "Title": "MobileQueryController.cs",
+              "DocumentMoniker": "E:\\zhimen\\2026Ant\\PsnMgrService(Net)\\PsnMgrService\\PsnMgr\\Controllers\\MicroApi\\MobileQueryController.cs",
+              "RelativeDocumentMoniker": "PsnMgr\\Controllers\\MicroApi\\MobileQueryController.cs",
+              "ToolTip": "E:\\zhimen\\2026Ant\\PsnMgrService(Net)\\PsnMgrService\\PsnMgr\\Controllers\\MicroApi\\MobileQueryController.cs",
+              "RelativeToolTip": "PsnMgr\\Controllers\\MicroApi\\MobileQueryController.cs",
+              "ViewState": "AgIAAEsDAAAAAAAAAAAAwFQDAABJAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-11-12T08:49:11.338Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
               "DocumentIndex": 0,
               "Title": "MobileVisitorController.cs",
               "DocumentMoniker": "E:\\zhimen\\2026Ant\\PsnMgrService(Net)\\PsnMgrService\\PsnMgr\\Controllers\\MicroApi\\MobileVisitorController.cs",
               "RelativeDocumentMoniker": "PsnMgr\\Controllers\\MicroApi\\MobileVisitorController.cs",
               "ToolTip": "E:\\zhimen\\2026Ant\\PsnMgrService(Net)\\PsnMgrService\\PsnMgr\\Controllers\\MicroApi\\MobileVisitorController.cs",
               "RelativeToolTip": "PsnMgr\\Controllers\\MicroApi\\MobileVisitorController.cs",
-              "ViewState": "AgIAAAkBAAAAAAAAAAAAwBsBAAAZAAAAAAAAAA==",
+              "ViewState": "AgIAAN4BAAAAAAAAAADwv/YBAAA2AAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
               "WhenOpened": "2026-11-10T02:03:01.113Z",
               "EditorCaption": ""
@@ -77,22 +90,20 @@
               "RelativeDocumentMoniker": "PsnMgr\\Controllers\\MicroApi\\VisitorCardPool.cs",
               "ToolTip": "E:\\zhimen\\2026Ant\\PsnMgrService(Net)\\PsnMgrService\\PsnMgr\\Controllers\\MicroApi\\VisitorCardPool.cs",
               "RelativeToolTip": "PsnMgr\\Controllers\\MicroApi\\VisitorCardPool.cs",
-              "ViewState": "AgIAAIwAAAAAAAAAAAAcwAAAAAAAAAAAAAAAAA==",
+              "ViewState": "AgIAALwAAAAAAAAAAADwv8IAAAAbAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-11-10T02:00:10.399Z",
-              "EditorCaption": ""
+              "WhenOpened": "2026-11-10T02:00:10.399Z"
             },
             {
               "$type": "Document",
-              "DocumentIndex": 1,
+              "DocumentIndex": 3,
               "Title": "update.sql ",
               "DocumentMoniker": "E:\\zhimen\\2026Ant\\PsnMgrService(Net)\\PsnMgrService\\PsnMgr\\App_Data\\update.sql",
               "RelativeDocumentMoniker": "PsnMgr\\App_Data\\update.sql",
               "ToolTip": "E:\\zhimen\\2026Ant\\PsnMgrService(Net)\\PsnMgrService\\PsnMgr\\App_Data\\update.sql",
               "RelativeToolTip": "PsnMgr\\App_Data\\update.sql",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000826|",
-              "WhenOpened": "2026-11-10T01:56:00.747Z",
-              "EditorCaption": ""
+              "WhenOpened": "2026-11-10T01:56:00.747Z"
             }
           ]
         },

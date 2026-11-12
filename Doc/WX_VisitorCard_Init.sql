@@ -1,64 +1,78 @@
 /* ===================================================================
-   访客临时卡池 + 门禁授权参数 — SQL Server
+   访客临时卡 —— 取卡口径与自检脚本（SQL Server）
    -------------------------------------------------------------------
-   背景：访客通行凭证要"临时卡 + 二维码"双轨。
-     临时卡：从现场预置的闲置卡池里分配，审批通过时把卡号绑到门禁人员槽位，
-             并写入 MJ_PsnDoorRight 授权；签离时释放（删授权 + 解绑卡号）。
-     二维码：后端签发带签名的 token，前台/门点扫码调 /api/m/visitor/verify 核验。
-   -------------------------------------------------------------------
-   设计要点：
-     1) 门禁按「人员」授权（MJ_PsnDoorRight.Person_ID），所以每张访客卡都要
-        预先对应一个固定的门禁人员槽位（Mj_Person_ID），不能一卡多人混用。
-     2) 卡池全部占用时审批不失败——降级为只发二维码凭证，并提示管理员补卡。
-     3) 卡池表是新表，不改 VisitorApply 结构（按现场要求）。
+   自 2026-11-12 起，访客卡不再维护独立卡池表，直接使用一卡通里已有的
+   「访客卡」，口径如下：
+
+     ST_CardType.type_sign = 'FK'          -- 访客卡类型（Type_No=2/6 都算）
+     ST_Card.Type_No       = ST_CardType.Type_No
+     ST_Card.Person_ID     = ST_Person.Person_ID
+     卡号                   = ST_Person.Card_No
+
+   可用性（代码 VisitorCardPool.FreeSql 与此一致）：
+     · 卡正常 Card_State = 0
+     · 人员未删除 Is_Del = 0
+     · 没被未结束的访客单占用：
+         VisitorApply.Empower_Card_No = 卡号
+         且 VisitOrNot IN (0,1)        -- 待审批也可能已被厂商预占
+         且 check_outtime IS NULL
+         且 End_Date >= 现在
+
+   生命周期：
+     分配 → ST_Card.Card_ValidDate 延长到本次拜访的 End_Date（过期卡因此被复用）
+     签离/作废 → Card_ValidDate = 现在（立即作废，不保留原有效期）
+
+   注意：不再写 MJ_Person.Acs_Card / MJ_PsnDoorRight
+     · MJ_Person.Acs_Card 是多卡号换行分隔字段，覆盖写会冲掉原有卡号
+     · 访客人员的门禁授权是常驻的，无需每次增删
+     · ST_SysParam.'VIS.DoorRights' 因此已废弃，保留不影响运行
    =================================================================== */
 
 -- USE [PsnMgr];  -- ← 按实际数据库名修改
 -- GO
 
-/* ---------- 1. 访客临时卡池 ---------- */
-IF OBJECT_ID(N'dbo.WX_VisitorCard', N'U') IS NULL
-BEGIN
-    CREATE TABLE dbo.WX_VisitorCard
-    (
-        Card_No        varchar(12)  NOT NULL,          -- 临时卡号（写入 MJ_Person.Acs_Card）
-        Mj_Person_ID   int          NOT NULL,          -- 该卡对应的门禁人员槽位（MJ_Person.Person_ID）
-        State          tinyint      NOT NULL CONSTRAINT DF_WX_VisitorCard_State DEFAULT(0),
-                                                       -- 0=空闲 1=占用 2=停用
-        Apply_No       varchar(50)  NULL,              -- 当前占用的访客申请单
-        Bind_Time      datetime     NULL,
-        Release_Time   datetime     NULL,
-        Remark         nvarchar(100) NULL,
-        CONSTRAINT PK_WX_VisitorCard PRIMARY KEY CLUSTERED (Card_No)
-    );
-
-    CREATE INDEX IX_WX_VisitorCard_State ON dbo.WX_VisitorCard (State, Card_No);
-END
+/* ---------- 1. 列出全部访客卡及可用状态 ---------- */
+SELECT p.Card_No              AS 卡号,
+       p.Person_Name          AS 绑定人员,
+       p.Person_No            AS 人员编号,
+       c.Type_No              AS 卡类型,
+       t.Type_Name            AS 类型名称,
+       c.Card_State           AS 卡状态,          -- 0 正常
+       c.Card_ValidDate       AS 卡有效期,
+       CASE WHEN EXISTS (
+            SELECT 1 FROM VisitorApply v
+            WHERE v.Empower_Card_No = p.Card_No
+              AND v.VisitOrNot IN (0, 1)
+              AND v.check_outtime IS NULL
+              AND v.End_Date >= GETDATE()) THEN N'占用中' ELSE N'可用' END AS 当前状态
+FROM ST_Card c
+JOIN ST_CardType t ON t.Type_No = c.Type_No
+JOIN ST_Person p   ON p.Person_ID = c.Person_ID
+WHERE t.type_sign = 'FK'
+ORDER BY p.Card_No;
 GO
 
-/* ---------- 2. 访客授权门点（ST_SysParam） ----------
-   Param_Value 格式："控制器编号-门编号,控制器编号-门编号"
-   例：01-1,01-2 表示控制器 01 的 1 号门、2 号门。
-   未配置时：审批只分配卡号、不写门禁授权（卡刷不开门），并在返回里提示。            */
-IF NOT EXISTS (SELECT 1 FROM dbo.ST_SysParam WHERE Param_Code = 'VIS.DoorRights')
-BEGIN
-    INSERT INTO dbo.ST_SysParam (Param_Code, Param_Name, Param_Value)
-    VALUES ('VIS.DoorRights', N'访客授权门点（控制器-门，逗号分隔）', N'');
-END
+/* ---------- 2. 只列可分配（与代码口径一致） ---------- */
+SELECT p.Card_No AS 卡号, p.Person_Name AS 绑定人员, c.Card_ValidDate AS 卡有效期
+FROM ST_Card c
+JOIN ST_CardType t ON t.Type_No = c.Type_No
+JOIN ST_Person p   ON p.Person_ID = c.Person_ID
+WHERE t.type_sign = 'FK'
+  AND ISNULL(c.Card_State, 0) = 0
+  AND p.Is_Del = 0
+  AND p.Card_No IS NOT NULL AND p.Card_No <> ''
+  AND NOT EXISTS (
+      SELECT 1 FROM VisitorApply v
+      WHERE v.Empower_Card_No = p.Card_No
+        AND v.VisitOrNot IN (0, 1)
+        AND v.check_outtime IS NULL
+        AND v.End_Date >= GETDATE())
+ORDER BY p.Card_No;
 GO
 
-/* ---------- 3. 现场登记卡池（示例，按实际卡号/人员槽位修改后执行） ----------
-   Mj_Person_ID 必须是 MJ_Person 里专供访客卡使用的固定人员，不能复用员工。
-   建议先在 MJ_Person 建 N 个「访客卡槽」人员（User_No 如 VISITOR01..N），再登记到这里。
-
-INSERT INTO dbo.WX_VisitorCard (Card_No, Mj_Person_ID, State, Remark)
-VALUES ('10000001', 20001, 0, N'访客卡1号'),
-       ('10000002', 20002, 0, N'访客卡2号'),
-       ('10000003', 20003, 0, N'访客卡3号');
+/* ---------- 3. 卡不够用怎么办 ----------
+   不要直接 INSERT ST_Card（涉及余额/单位/权限/IC 同步，容易造出脏卡）。
+   请在一卡通系统里「给访客人员发卡」，卡类型选 type_sign='FK' 的访客卡；
+   发完用上面第 2 段脚本复查即可。
+   若访客人员在 ST_Person 里没有 Card_No，说明卡号没回写，需在该系统重新绑定。
 */
-
-/* ---------- 4. 校验 ---------- */
-SELECT (SELECT COUNT(1) FROM dbo.WX_VisitorCard)                AS CardTotal,
-       (SELECT COUNT(1) FROM dbo.WX_VisitorCard WHERE State=0)  AS CardFree,
-       (SELECT Param_Value FROM dbo.ST_SysParam WHERE Param_Code='VIS.DoorRights') AS DoorRights;
-GO

@@ -1,3 +1,4 @@
+using log4net;
 using PsnMgr.Models;
 using System;
 using System.Collections.Generic;
@@ -26,6 +27,8 @@ namespace PsnMgr.Controllers.Api
     {
         private PsnMgrEntities db = new PsnMgrEntities();
         private int Pid => int.Parse((User as ClaimsPrincipal).Claims.First(c => c.Type == "PersonId").Value);
+
+        private static readonly ILog log = LogManager.GetLogger(typeof(MobileVisitorController));
 
         // ================= 列表 =================
         [HttpGet, Route("list")]
@@ -266,13 +269,20 @@ ORDER BY v.CreateTime DESC",
                 return Ok(new
                 {
                     total = cards.Count,
-                    cards = cards.Select(c => new { cardNo = c.Card_No, remark = c.Remark ?? "" }).ToList()
+                    cards = cards.Select(c => new
+                    {
+                        cardNo = c.Card_No,
+                        personName = c.Person_Name ?? "",          // 卡绑定的访客人员（现场便于对号）
+                        personNo = c.Person_No ?? "",
+                        validDate = c.Card_ValidDate.HasValue ? c.Card_ValidDate.Value.ToString("yyyy-MM-dd HH:mm") : "",
+                        remark = c.Person_Name ?? ""               // 兼容旧前端字段
+                    }).ToList()
                 });
             }
-            catch
+            catch (Exception ex)
             {
-                // 卡池表未建时不要让审批页面报错，按“暂无可用卡”处理
-                return Ok(new { total = 0, cards = new List<object>() });
+                // 结构异常时不要让审批页面报错，按“暂无可用卡”处理
+                return Ok(new { total = 0, cards = new List<object>(), msg = ex.Message });
             }
         }
 
@@ -294,7 +304,7 @@ ORDER BY v.CreateTime DESC",
             else
             {
                 // 卡池为空不阻断审批，降级为只发二维码
-                try { cardNo = VisitorCardPool.Allocate(db, v.Apply_No, req.cardNo, out cardTip); }
+                try { cardNo = VisitorCardPool.Allocate(db, v.Apply_No, ExpireOf(v), req.cardNo, out cardTip); }
                 catch (Exception ex) { cardTip = "临时卡分配失败：" + ex.Message; }
             }
 
@@ -363,7 +373,7 @@ ORDER BY v.CreateTime DESC",
             string cardNo = "", cardTip = "";
             if (string.IsNullOrEmpty(v.Empower_Card_No) && !req.noCard)
             {
-                try { cardNo = VisitorCardPool.Allocate(db, v.Apply_No, req.cardNo, out cardTip) ?? ""; }
+                try { cardNo = VisitorCardPool.Allocate(db, v.Apply_No, ExpireOf(v), req.cardNo, out cardTip) ?? ""; }
                 catch (Exception ex) { cardTip = "临时卡分配失败：" + ex.Message; }
                 if (!string.IsNullOrEmpty(cardNo))
                 {
@@ -460,6 +470,46 @@ ORDER BY v.CreateTime DESC",
                 cardNo = v.Empower_Card_No ?? "",
                 checkinTime = v.check_intime.HasValue ? v.check_intime.Value.ToString("yyyy-MM-dd HH:mm") : "",
                 state = v.check_intime.HasValue ? "已签到" : "待签到"
+            });
+        }
+
+        // ================= 通行凭证（后台只给内容，图片由前端生成） =================
+        /// <summary>
+        /// 通行凭证内容：后端只签发二维码「内容」，图片由前端自己绘制
+        /// （H5 用 qrcode.react，小程序用 weapp-qrcode），后台不再出图。
+        /// content 与 /verify 使用同一套签名 token（VIS1.ApplyNo.Expire.Hmac）：
+        /// 内容、有效期都由后台签发，前端只负责渲染，伪造不了。
+        /// 状态不满足（未通过 / 已签离 / 已过时段）时不下发内容，返回可读原因，前端按 code 提示。
+        /// </summary>
+        [HttpGet, Route("qrcode")]
+        public IHttpActionResult QrCode(string id = "")
+        {
+            var v = FindById(id);
+            if (v == null) return Ok(new { success = false, code = "VISITOR_NOT_FOUND", msg = "记录不存在" });
+
+            DateTime now = DateTime.Now;
+            if (v.VisitOrNot == 2) return Ok(new { success = false, code = "VISITOR_REJECTED", msg = "预约已被驳回，凭证不生成" });
+            if (v.VisitOrNot != 1) return Ok(new { success = false, code = "VISITOR_PENDING", msg = "预约还在审批中，审批通过后才会生成二维码凭证" });
+            if (v.check_outtime.HasValue) return Ok(new { success = false, code = "VISITOR_SIGNED_OUT", msg = "访客已签离，凭证已失效" });
+
+            DateTime expire = ExpireOf(v);
+            if (expire < now) return Ok(new { success = false, code = "VISITOR_EXPIRED", msg = "已超过预约时段，凭证已失效；如需来访请重新预约" });
+
+            string token = BuildToken(v.Apply_No, expire);
+            if (!string.IsNullOrEmpty(v.Empower_Card_No))
+            {
+                var p = db.ST_Person.FirstOrDefault(x => x.Card_No.Equals(v.Empower_Card_No));
+                if (p!=null)
+                    token = "employee;" + (p.Person_No ?? "") + ";" + ToUnix(expire);//1分钟有效期
+            }
+            return Ok(new
+            {
+                success = true,
+                applyNo = v.Apply_No,
+                content = token,                                // 二维码内容：扫出来就是这串
+                token = token,                                  // 兼容旧字段名
+                expireAt = expire.ToString("yyyy-MM-dd HH:mm"),
+                cardNo = v.Empower_Card_No ?? ""
             });
         }
 
@@ -634,6 +684,11 @@ ORDER BY v.CreateTime DESC",
         {
             return (long)(t.ToUniversalTime() - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
         }
+        //public static long GetUnix(DateTime time)
+        //{
+        //    DateTime startDt = TimeZoneInfo.ConvertTime(new DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc), TimeZoneInfo.Local);            
+        //    return (long)(time - startDt).TotalSeconds;
+        //}
 
         private static DateTime FromUnix(long seconds)
         {
