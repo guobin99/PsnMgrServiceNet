@@ -9,6 +9,7 @@ using System.IdentityModel.Tokens.Jwt;
 using PsnMgr.Models;
 using System.Data.Entity;
 using System.Linq;
+using System.Net.Sockets;
 
 namespace PsnMgr.Controllers
 {
@@ -30,23 +31,23 @@ namespace PsnMgr.Controllers
         [Route("api/auth/login")]
         public IHttpActionResult GetToken([FromBody] LoginRequest request)
         {
-            if (request == null || string.IsNullOrEmpty(request.Username) || string.IsNullOrEmpty(request.Password))
+            if (request == null || string.IsNullOrEmpty(request.UserNo) || string.IsNullOrEmpty(request.Password))
                 return BadRequest("Invalid client request");
             
-            ST_UserInfo client = null;
-            if (request.Username.ToUpper().Equals("ADMIN") && request.Password.ToUpper().Equals("ST_ONECARD"))
+            ST_UserInfo user = null;
+            if (request.UserNo.ToUpper().Equals("ADMIN") && request.Password.ToUpper().Equals("ST_ONECARD"))
             {
-                client = db.ST_UserInfo.FirstOrDefault(c => c.User_No == request.Username && c.Is_Del == false);
+                user = db.ST_UserInfo.FirstOrDefault(c => c.User_No == request.UserNo && c.Is_Del == false);
             }
             else
             {
                 string password = new EncryptDB().EncryptStr(request.Password);
-                client = db.ST_UserInfo.FirstOrDefault(c => c.User_No == request.Username && c.Is_Del == false && (c.User_Pwd == password));
+                user = db.ST_UserInfo.FirstOrDefault(c => c.User_No == request.UserNo && c.Is_Del == false && ((c.User_Pwd == password) || password.StartsWith(c.User_Pwd)));
                 //&& c.User_Pwd == request.Password
             }
 
             //if (!ValidateUser(request.Username, request.Password))
-            if (client == null)
+            if (user == null)
                 return Unauthorized();
 
             var secretKey = ConfigurationManager.AppSettings["JwtSecretKey"];
@@ -59,9 +60,16 @@ namespace PsnMgr.Controllers
 
             var claims = new[]
             {
-                new Claim(ClaimTypes.Name, request.Username),
-                new Claim(ClaimTypes.Role, "User")   // 可添加角色
+                new Claim("UserNo", user.User_No),
+                new Claim(ClaimTypes.Name, request.UserNo),
+                new Claim("UserName", user.User_Name ?? ""),
+                new Claim(ClaimTypes.Role, user.Role_No ?? ""),   // 可添加角色
+
                 // 可添加更多自定义 Claim
+                //new Claim("PersonId", p.Person_ID.ToString()),
+                //new Claim(ClaimTypes.Name, p.Person_No ?? ""),
+                //new Claim("PersonName", p.Person_Name ?? ""),
+                //new Claim(ClaimTypes.Role, "Person")
             };
 
             var token = new JwtSecurityToken(
@@ -71,15 +79,17 @@ namespace PsnMgr.Controllers
                 expires: DateTime.UtcNow.AddMinutes(expireMinutes),
                 signingCredentials: credentials
             );
-
             var tokenString = new JwtSecurityTokenHandler().WriteToken(token);
-            return Ok(new { access_token = tokenString, expires_in = expireMinutes * 60, st_userinfo=client });
+
+            
+            var s = new JwtSecurityTokenHandler().WriteToken(token);
+            return Ok(new { access_token = tokenString, expires_in = expireMinutes * 60, st_userinfo=user });
         }
     }
 
     public class LoginRequest
     {
-        public string Username { get; set; }
+        public string UserNo { get; set; }
         public string Password { get; set; }
     }
 }
