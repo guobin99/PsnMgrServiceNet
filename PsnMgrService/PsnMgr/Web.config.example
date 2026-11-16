@@ -1,0 +1,164 @@
+﻿<!-- 本文件是 Web.config 的模板：含密码/密钥的值已清空。
+     部署时复制为 Web.config，并与同目录真实配置合并后再使用。 -->
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  有关如何配置 ASP.NET 应用程序的详细信息，请访问
+  https://go.microsoft.com/fwlink/?LinkId=301879
+  -->
+<configuration>
+  <configSections>
+    <!-- For more information on Entity Framework configuration, visit http://go.microsoft.com/fwlink/?LinkID=237468 -->
+    <section name="entityFramework" type="System.Data.Entity.Internal.ConfigFile.EntityFrameworkSection, EntityFramework, Version=6.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089" requirePermission="false" />
+  </configSections>
+  <appSettings>
+    <add key="webpages:Version" value="3.0.0.0" />
+    <add key="webpages:Enabled" value="false" />
+    <add key="ClientValidationEnabled" value="true" />
+    <add key="UnobtrusiveJavaScriptEnabled" value="true" />
+    <!-- 其他配置，1，60，1440；单位：分钟。注意：配成 1 等于 60 秒，会导致前端每分钟 401，
+         代码里已兜底为不少于 30 分钟（见 MobileAuthController.ExpMin） -->
+    <add key="JwtSecretKey" value="" />
+    <add key="JwtIssuer" value="MyWebAPI" />
+    <add key="JwtAudience" value="MyWebAPIClient" />
+    <add key="JwtExpireMinutes" value="1" />
+	<add key="WxAppId" value="wx045a16cd8dd1d1f0" /><!-- 公众号AppId -->
+	<add key="WxAppSecret" value="" /><!-- 公众号AppSecret -->	
+    <add key="WxMpAppId" value="wx72609ebebc44e2f8" /><!--小程序AppId-->
+    <add key="WxMpAppSecret" value="" />	<!--小程序AppSecret-->  
+    <add key="WxMchId" value="" />
+    <!--
+      微信支付接口版本：V3（默认，推荐）或 V2。
+        V3：调用 SKIT.FlurlHttpClient.Wechat.TenpayV3，需要 WxApiV3Key + WxCertSerial + WxPrivateKey，
+            回调地址使用 WxPayNotifyUrl（.../api/m/recharge/notify/v3）。
+        V2：调用 SKIT.FlurlHttpClient.Wechat.TenpayV2，需要 WxApiV2Key，
+            回调地址使用 WxPayNotifyUrlV2（.../api/m/recharge/notify/v2）。
+      两套接口由 WeChatPayService 自动分发，业务代码无需修改。
+    -->
+    <add key="WxPayApiVersion" value="V3" />
+    <add key="WxApiV3Key" value="" />
+    <add key="WxApiV2Key" value="" />	  
+    <add key="WxCertSerial" value="商户证书序列号" />
+    <add key="WxPrivateKey" value="" />
+    <add key="WxPayNotifyUrl" value="https://你的域名/api/m/recharge/notify/v3" />
+    <add key="WxPayNotifyUrlV2" value="https://你的域名/api/m/recharge/notify/v2" />
+	  <add key="AliAccessKeyId" value="" />
+	  <!--阿里云AccessKeyId-->
+	  <add key="AliAccessKeySecret" value="" />
+	  <!--阿里云AccessKeySecret-->
+	  <add key="AliSmsSignName" value="智立" />
+	  <!--短信签名-->
+	  <add key="AliSmsTemplateCode" value="SMS_471285099——1" />
+	<!-- 服务号模板消息模板ID（公众平台申请，留空则不推送）：type 对应 recharge/order/visitor -->
+	<add key="WxTpl_recharge" value="服务号充值到账模板ID" />
+	<add key="WxTpl_order" value="服务号订餐成功模板ID" />
+	<add key="WxTpl_visitor" value="服务号访客审批模板ID" />
+	<!-- 小程序订阅消息模板ID（公众平台申请；用户需在端内授权订阅） -->
+	<add key="WxSub_recharge" value="小程序充值到账订阅模板ID" />
+	<add key="WxSub_order" value="小程序订餐成功订阅模板ID" />
+	 <!--YKT消费二维码-->
+	<add key="YKT_PaymentCode" value="1" />
+  </appSettings>
+  <system.web>
+    <compilation debug="true" targetFramework="4.8" />
+    <httpRuntime targetFramework="4.8" />
+    <customErrors mode="Off" />
+  </system.web>
+  <system.webServer>
+    <!--如果你的前端应用（如 Angular、React、Vue.js）和 API 部署在不同的域名下，你需要启用 CORS，否则前端调用时会出现跨域错误。在 Web.config 中配置最为方便-->
+    <httpProtocol>
+      <!--<customHeaders>
+        <add name="Access-Control-Allow-Origin" value="*" />
+        <add name="Access-Control-Allow-Methods" value="GET, POST, PUT, DELETE, OPTIONS" />
+        <add name="Access-Control-Allow-Headers" value="Content-Type" />
+      </customHeaders>-->
+    </httpProtocol>
+    <handlers>
+      <remove name="ExtensionlessUrlHandler-Integrated-4.0" />
+      <remove name="OPTIONSVerbHandler" />
+      <remove name="TRACEVerbHandler" />
+      <add name="ExtensionlessUrlHandler-Integrated-4.0" path="*." verb="*" type="System.Web.Handlers.TransferRequestHandler" preCondition="integratedMode,runtimeVersionv4.0" />
+    </handlers>
+  </system.webServer>
+  <runtime>
+    <assemblyBinding xmlns="urn:schemas-microsoft-com:asm.v1">
+      <dependentAssembly>
+        <assemblyIdentity name="Antlr3.Runtime" publicKeyToken="eb42632606e9261f" />
+        <bindingRedirect oldVersion="0.0.0.0-3.5.0.2" newVersion="3.5.0.2" />
+      </dependentAssembly>
+      <dependentAssembly>
+        <assemblyIdentity name="Newtonsoft.Json" culture="neutral" publicKeyToken="30ad4fe6b2a6aeed" />
+        <bindingRedirect oldVersion="0.0.0.0-13.0.0.0" newVersion="13.0.0.0" />
+      </dependentAssembly>
+      <dependentAssembly>
+        <assemblyIdentity name="System.Web.Optimization" publicKeyToken="31bf3856ad364e35" />
+        <bindingRedirect oldVersion="1.0.0.0-1.1.0.0" newVersion="1.1.0.0" />
+      </dependentAssembly>
+      <dependentAssembly>
+        <assemblyIdentity name="Microsoft.Web.Infrastructure" publicKeyToken="31bf3856ad364e35" />
+        <bindingRedirect oldVersion="0.0.0.0-2.0.0.0" newVersion="2.0.0.0" />
+      </dependentAssembly>
+      <dependentAssembly>
+        <assemblyIdentity name="WebGrease" publicKeyToken="31bf3856ad364e35" />
+        <bindingRedirect oldVersion="1.0.0.0-1.6.5135.21930" newVersion="1.6.5135.21930" />
+      </dependentAssembly>
+      <dependentAssembly>
+        <assemblyIdentity name="System.Web.Helpers" publicKeyToken="31bf3856ad364e35" />
+        <bindingRedirect oldVersion="1.0.0.0-3.0.0.0" newVersion="3.0.0.0" />
+      </dependentAssembly>
+      <dependentAssembly>
+        <assemblyIdentity name="System.Web.WebPages" publicKeyToken="31bf3856ad364e35" />
+        <bindingRedirect oldVersion="1.0.0.0-3.0.0.0" newVersion="3.0.0.0" />
+      </dependentAssembly>
+      <dependentAssembly>
+        <assemblyIdentity name="System.Web.Mvc" publicKeyToken="31bf3856ad364e35" />
+        <bindingRedirect oldVersion="1.0.0.0-5.2.9.0" newVersion="5.2.9.0" />
+      </dependentAssembly>
+
+      <!-- 修复：.NET Framework 下 System.Text.Json 及其依赖缺少绑定重定向，
+           导致 SKIT 微信支付 SDK 首次序列化时 JsonSerializer 静态构造器加载依赖失败
+           （“System.Text.Json.JsonSerializer 的类型初始值设定项引发异常”）。
+           以下版本号均按 bin 目录实测 AssemblyVersion 填写。 -->
+      <dependentAssembly>
+        <assemblyIdentity name="System.Text.Json" publicKeyToken="cc7b13ffcd2ddd51" culture="neutral" />
+        <bindingRedirect oldVersion="0.0.0.0-8.0.0.5" newVersion="8.0.0.5" />
+      </dependentAssembly>
+      <dependentAssembly>
+        <assemblyIdentity name="System.Text.Encodings.Web" publicKeyToken="cc7b13ffcd2ddd51" culture="neutral" />
+        <bindingRedirect oldVersion="0.0.0.0-8.0.0.0" newVersion="8.0.0.0" />
+      </dependentAssembly>
+      <dependentAssembly>
+        <assemblyIdentity name="System.Runtime.CompilerServices.Unsafe" publicKeyToken="b03f5f7f11d50a3a" culture="neutral" />
+        <bindingRedirect oldVersion="0.0.0.0-6.0.0.0" newVersion="6.0.0.0" />
+      </dependentAssembly>
+      <dependentAssembly>
+        <assemblyIdentity name="System.Memory" publicKeyToken="cc7b13ffcd2ddd51" culture="neutral" />
+        <bindingRedirect oldVersion="0.0.0.0-4.0.1.2" newVersion="4.0.1.2" />
+      </dependentAssembly>
+      <dependentAssembly>
+        <assemblyIdentity name="System.Buffers" publicKeyToken="cc7b13ffcd2ddd51" culture="neutral" />
+        <bindingRedirect oldVersion="0.0.0.0-4.0.3.0" newVersion="4.0.3.0" />
+      </dependentAssembly>
+      <dependentAssembly>
+        <assemblyIdentity name="System.Numerics.Vectors" publicKeyToken="b03f5f7f11d50a3a" culture="neutral" />
+        <bindingRedirect oldVersion="0.0.0.0-4.1.4.0" newVersion="4.1.4.0" />
+      </dependentAssembly>
+    </assemblyBinding>
+  </runtime>
+  <system.codedom>
+    <compilers>
+      <compiler language="c#;cs;csharp" extension=".cs" type="Microsoft.CodeDom.Providers.DotNetCompilerPlatform.CSharpCodeProvider, Microsoft.CodeDom.Providers.DotNetCompilerPlatform, Version=2.0.1.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35" warningLevel="4" compilerOptions="/langversion:default /nowarn:1659;1699;1701" />
+      <compiler language="vb;vbs;visualbasic;vbscript" extension=".vb" type="Microsoft.CodeDom.Providers.DotNetCompilerPlatform.VBCodeProvider, Microsoft.CodeDom.Providers.DotNetCompilerPlatform, Version=2.0.1.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35" warningLevel="4" compilerOptions="/langversion:default /nowarn:41008 /define:_MYTYPE=\&quot;Web\&quot; /optionInfer+" />
+    </compilers>
+  </system.codedom>
+  <entityFramework>
+    <providers>
+      <provider invariantName="System.Data.SqlClient" type="System.Data.Entity.SqlServer.SqlProviderServices, EntityFramework.SqlServer" />
+    </providers>
+    <defaultConnectionFactory type="System.Data.Entity.Infrastructure.SqlConnectionFactory, EntityFramework" />
+  </entityFramework>
+  <connectionStrings>
+    
+  <!--<add name="PsnMgrEntities" connectionString="metadata=res://*/Models.PsnMgrModel.csdl|res://*/Models.PsnMgrModel.ssdl|res://*/Models.PsnMgrModel.msl;provider=System.Data.SqlClient;provider connection string=&quot;data source=你的服务器;initial catalog=你的库;persist security info=True;user id=账号;password=密码;multipleactiveresultsets=True;trustservercertificate=True;application name=EntityFramework&quot;" providerName="System.Data.EntityClient" />-->
+    <add name="PsnMgrEntities" connectionString="metadata=res://*/Models.PsnMgrModel.csdl|res://*/Models.PsnMgrModel.ssdl|res://*/Models.PsnMgrModel.msl;provider=System.Data.SqlClient;provider connection string=&quot;data source=你的服务器;initial catalog=你的库;persist security info=True;user id=账号;password=密码;multipleactiveresultsets=True;trustservercertificate=True;application name=EntityFramework&quot;" providerName="System.Data.EntityClient" />
+  </connectionStrings>	  
+</configuration>
