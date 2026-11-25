@@ -34,6 +34,14 @@ namespace PsnMgr
 
             // 执行数据库更新脚本
             RunDatabaseUpdates();
+
+            // 启动同步任务执行器：轮询 BS_SyncLog 的待执行记录并真正执行
+            PsnMgr.Bs.SyncTaskRunner.Start();
+        }
+
+        protected void Application_End()
+        {
+            PsnMgr.Bs.SyncTaskRunner.Stop();
         }
 
         protected void Application_Error(object sender, EventArgs e)

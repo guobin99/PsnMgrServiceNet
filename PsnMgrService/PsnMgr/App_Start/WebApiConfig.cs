@@ -12,6 +12,9 @@ namespace PsnMgr
             // 注册全局日志消息处理程序
             config.MessageHandlers.Add(new ApiLogHandler());
 
+            // BS 令牌白名单校验：注销/改密后令牌立即失效
+            config.MessageHandlers.Add(new BsTokenRevocationHandler());
+
             // Web API 配置和服务
 
             // Web API 路由

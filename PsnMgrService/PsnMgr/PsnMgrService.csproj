@@ -144,6 +144,8 @@
     <Reference Include="System.ComponentModel.DataAnnotations" />
     <Reference Include="System.Core" />
     <Reference Include="System.Data.DataSetExtensions" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.Xml.Linq" />
     <Reference Include="System.Web" />
     <Reference Include="System.Web.Abstractions" />
@@ -217,6 +219,7 @@
     <Compile Include="App_Start\FilterConfig.cs" />
     <Compile Include="App_Start\RouteConfig.cs" />
     <Compile Include="App_Start\WebApiConfig.cs" />
+    <Compile Include="App_Start\BsTokenRevocationHandler.cs" />
     <Compile Include="Areas\HelpPage\ApiDescriptionExtensions.cs" />
     <Compile Include="Areas\HelpPage\App_Start\HelpPageConfig.cs" />
     <Compile Include="Areas\HelpPage\Controllers\HelpController.cs" />
@@ -250,6 +253,30 @@
     <Compile Include="Controllers\AuthController.cs" />
     <Compile Include="Controllers\DC_OrderDataController.cs" />
     <Compile Include="Controllers\HomeController.cs" />
+    <Compile Include="Controllers\SystemAdmin\BsOperatorsController.cs" />
+    <Compile Include="Controllers\SystemAdmin\BsRolesController.cs" />
+    <Compile Include="Controllers\SystemAdmin\BsMenuRightsController.cs" />
+    <Compile Include="Controllers\SystemAdmin\BsDeptRightsController.cs" />
+    <Compile Include="Controllers\SystemAdmin\BsRightsControllers.cs" />
+    <Compile Include="Controllers\SystemAdmin\BsCashierAuthsController.cs" />
+    <Compile Include="Controllers\SystemAdmin\BsParamsController.cs" />
+    <Compile Include="Controllers\SystemAdmin\BsDictController.cs" />
+    <Compile Include="Controllers\SystemAdmin\BsIntegrationsController.cs" />
+    <Compile Include="Controllers\SystemAdmin\BsMaintenanceController.cs" />
+    <Compile Include="Controllers\SystemAdmin\BsBlacklistController.cs" />
+    <Compile Include="Controllers\SystemAdmin\BsLogsControllers.cs" />
+    <Compile Include="Controllers\Card\BsPersonsController.cs" />
+    <Compile Include="Controllers\Card\BsCardDepartmentsController.cs" />
+    <Compile Include="Controllers\Card\BsCodesController.cs" />
+    <Compile Include="Controllers\Card\BsFacesController.cs" />
+    <Compile Include="Controllers\Card\BsImportsController.cs" />
+    <Compile Include="Controllers\Card\BsAccountInfoController.cs" />
+    <Compile Include="Controllers\Card\BsAccountTypesController.cs" />
+    <Compile Include="Controllers\Card\BsAccountsController.cs" />
+    <Compile Include="Controllers\Card\BsCardsController.cs" />
+    <Compile Include="Controllers\Card\BsIdCardsController.cs" />
+    <Compile Include="Controllers\Card\BsPersonalController.cs" />
+    <Compile Include="Controllers\SystemAdmin\BsSyncLogsController.cs" />
     <Compile Include="Controllers\Admin_KQ_ApplyController.cs" />
     <Compile Include="Controllers\MicroApi\KqApplyHelper.cs" />
     <Compile Include="Controllers\MicroApi\MobileAccountController.cs" />
@@ -857,6 +884,8 @@
     <Compile Include="Models\user.cs">
       <DependentUpon>PsnMgrModel.tt</DependentUpon>
     </Compile>
+    <Compile Include="Models\BsEntities.cs" />
+    <Compile Include="Models\BsConfigDtos.cs" />
     <Compile Include="Models\VisitorApply.cs">
       <DependentUpon>PsnMgrModel.tt</DependentUpon>
     </Compile>
@@ -1058,10 +1087,16 @@
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="Services\AliyunSmsService.cs" />
     <Compile Include="Services\ApiLogHandler.cs" />
+    <Compile Include="Services\BsSupport.cs" />
+    <Compile Include="Services\BsSqlAccess.cs" />
+    <Compile Include="Services\BsConfigSupport.cs" />
+    <Compile Include="Services\BsCardSupport.cs" />
+    <Compile Include="Services\BsCardAccountSupport.cs" />
     <Compile Include="Services\DbApiLogger.cs" />
     <Compile Include="Services\EncryptDB.cs" />
     <Compile Include="Services\MobileMessageService.cs" />
     <Compile Include="Services\PayOrderService.cs" />
+    <Compile Include="Services\SyncTaskRunner.cs" />
     <Compile Include="Services\WeChatPayService.cs" />
     <Compile Include="Services\WeChatTemplateService.cs" />
     <Compile Include="Startup.cs" />
