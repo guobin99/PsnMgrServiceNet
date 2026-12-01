@@ -223,6 +223,27 @@ namespace PsnMgr.Bs
             return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value) ? value : fallback;
         }
 
+        /// <summary>账户信息设置里的卡类型（ST_CardInfo.Card_Type，全局唯一记录）。</summary>
+        public static string CardInfoCardType(SqlSession db)
+        {
+            try
+            {
+                return ((db.Scalar("SELECT TOP 1 RTRIM(Card_Type) FROM dbo.ST_CardInfo ORDER BY Card_Type") as string) ?? string.Empty).Trim();
+            }
+            catch
+            {
+                // 账户信息未初始化或表结构差异时按非 IC 卡处理
+                return string.Empty;
+            }
+        }
+
+        /// <summary>是否 IC 卡：小账户、读卡余额、只能用补贴只对 IC 卡开放。</summary>
+        public static bool IsIcCardType(string cardType)
+        {
+            return !string.IsNullOrWhiteSpace(cardType)
+                   && cardType.IndexOf("IC", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         /// <summary>金额校验：非负、最多两位小数、上限 99999999。</summary>
         public static bool IsValidMoney(decimal? value, bool allowNull, out string error)
         {
@@ -352,8 +373,11 @@ SELECT c.Person_ID          AS personId,
         {
             try
             {
+                //return db.ScalarInt(
+                //    "SELECT COUNT(1) FROM dbo.XF_Consume WHERE Person_ID = @id AND Download_Time IS NULL AND Consume_Time >= DATEADD(hour, -@hours, GETDATE())",
+                //    SqlSession.P("@id", personId), SqlSession.P("@hours", hours));
                 return db.ScalarInt(
-                    "SELECT COUNT(1) FROM dbo.XF_Consume WHERE Person_ID = @id AND Download_Time IS NULL AND Consume_Time >= DATEADD(hour, -@hours, GETDATE())",
+                    "SELECT COUNT(1) FROM dbo.XF_ConsumeTemp WHERE Person_ID = @id AND is_commited=0 ",
                     SqlSession.P("@id", personId), SqlSession.P("@hours", hours));
             }
             catch

@@ -22,7 +22,7 @@ namespace PsnMgr.Controllers.Card
     {
         private static readonly string[] AllFlowTypes = { "SUPPLY", "TAKE", "TRANSFER", "SUBSIDY", "CONSUME", "ALTER", "DELETE" };
 
-        /// <summary>GET api/card/personal：人员账户检索（只返回已开户人员）。</summary>
+        /// <summary>GET api/card/personal：人员账户检索（有账户记录的人员；默认在册，可按 Is_Del 查已注销）。</summary>
         [HttpGet]
         [Route("")]
         [BsRequire("card:personal:view")]
@@ -31,6 +31,7 @@ namespace PsnMgr.Controllers.Card
             int? deptId = null,
             bool includeChildren = true,
             int? cardState = null,
+            string personScope = null,
             int page = 1,
             int pageSize = 20)
         {
@@ -42,16 +43,26 @@ namespace PsnMgr.Controllers.Card
             {
                 var parameters = new List<SqlParameter>();
                 var where = new List<string>();
-                where.Add("ISNULL(p.Is_Del, 0) = 0");
+                // 口径只认 ST_Person.Is_Del：0 在册、1 注销。
+                // 注意：已注销人员通常已经销户，ST_Card 里没有他的行，所以这里必须以 ST_Person 为驱动表，
+                // 否则「已注销 / 全部」永远查不到人。在册口径仍只列已开户（有 ST_Card 行）的人，避免出现大量从未开户人员。
+                var scope = (personScope ?? "active").Trim().ToLowerInvariant();
+                if (scope == "deleted")
+                    where.Add("ISNULL(p.Is_Del, 0) = 1");
+                else if (scope == "all")
+                    where.Add("(ISNULL(p.Is_Del, 0) = 1 OR c.Person_ID IS NOT NULL)");
+                else
+                    where.Add("ISNULL(p.Is_Del, 0) = 0 AND c.Person_ID IS NOT NULL");
 
                 if (!string.IsNullOrWhiteSpace(keyword))
                 {
-                    where.Add("(p.Person_No LIKE @kw OR p.Person_Name LIKE @kw OR p.Card_No LIKE @kw OR p.id_number LIKE @kw)");
+                    where.Add("(p.Person_No LIKE @kw OR p.Person_Name LIKE @kw OR p.Card_No LIKE @kw OR p.id_number LIKE @kw OR delc.Card_No LIKE @kw)");
                     parameters.Add(SqlSession.P("@kw", "%" + keyword.Trim() + "%"));
                 }
                 if (cardState != null)
                 {
-                    where.Add("ISNULL(c.Card_State, 0) = @state");
+                    // 已销户人员没有卡，不能因为 ISNULL(Card_State,0)=0 被当成「正常」
+                    where.Add("c.Person_ID IS NOT NULL AND ISNULL(c.Card_State, 0) = @state");
                     parameters.Add(SqlSession.P("@state", cardState.Value));
                 }
                 if (deptId != null)
@@ -72,29 +83,41 @@ namespace PsnMgr.Controllers.Card
                 }
 
                 var filter = string.Join(" AND ", where);
-                var total = db.ScalarInt("SELECT COUNT(1) FROM dbo.ST_Card c INNER JOIN dbo.ST_Person p ON p.Person_ID = c.Person_ID " +
-                                         "LEFT JOIN dbo.ST_Department d ON d.Dept_ID = p.Dept_ID WHERE " + filter, parameters.ToArray());
+                // 已销户人员的 ST_Card 行已被删除，用最近一次销户记录补出卡号与销户时间
+                const string from = @"
+  FROM dbo.ST_Person p
+  LEFT JOIN dbo.ST_Card c ON c.Person_ID = p.Person_ID
+  OUTER APPLY (SELECT TOP 1 dc.Card_No, dc.Del_Date
+                 FROM dbo.ST_DeleteCard dc
+                WHERE dc.Person_ID = p.Person_ID
+                ORDER BY dc.Del_Date DESC) delc
+  LEFT JOIN dbo.ST_Department d ON d.Dept_ID = p.Dept_ID
+  LEFT JOIN dbo.ST_CardType ct ON RTRIM(ct.Type_No) = RTRIM(c.Type_No)";
+
+                var total = db.ScalarInt("SELECT COUNT(1) " + from + " WHERE " + filter, parameters.ToArray());
                 parameters.Add(SqlSession.P("@offset", (page - 1) * pageSize));
                 parameters.Add(SqlSession.P("@size", pageSize));
 
                 var items = db.Query<CardPersonalRow>(@"
 SELECT * FROM (
     SELECT p.Person_ID AS personId, p.Person_No AS personNo, p.Person_Name AS personName,
-           d.Dept_No AS deptNo, d.Dept_Name AS deptName, p.Card_No AS cardNo,
+           d.Dept_No AS deptNo, d.Dept_Name AS deptName,
+           ISNULL(NULLIF(RTRIM(p.Card_No), ''), delc.Card_No) AS cardNo,
            RTRIM(c.Type_No) AS typeNo, ct.Type_Name AS typeName,
            c.Card_State AS cardState, c.Card_Balance AS balance, c.Card_SmallBalance AS smallBalance,
-           c.Subsidy_Fund AS subsidyFund, c.IC_Balance AS icBalance, c.Card_ValidDate AS validDate,
-           ROW_NUMBER() OVER (ORDER BY p.Person_No) AS RowNum
-      FROM dbo.ST_Card c
-      INNER JOIN dbo.ST_Person p ON p.Person_ID = c.Person_ID
-      LEFT JOIN dbo.ST_Department d ON d.Dept_ID = p.Dept_ID
-      LEFT JOIN dbo.ST_CardType ct ON RTRIM(ct.Type_No) = RTRIM(c.Type_No)
+           p.Is_Del AS personIsDel,
+           CASE WHEN c.Person_ID IS NULL AND delc.Del_Date IS NOT NULL THEN 1 ELSE 0 END AS closed,
+           delc.Del_Date AS closeDate,
+           c.Card_ValidDate AS validDate,
+           ROW_NUMBER() OVER (ORDER BY p.Person_No) AS RowNum" + from + @"
      WHERE " + filter + @"
 ) t WHERE t.RowNum > @offset AND t.RowNum <= @offset + @size ORDER BY t.RowNum", parameters.ToArray());
 
                 foreach (var item in items)
                 {
-                    item.cardStateText = CardState.Text(item.cardState);
+                    item.cardStateText = item.cardState != null
+                        ? CardState.Text(item.cardState)
+                        : item.closed == true ? "已销户" : null;
                 }
                 return BsApi.Ok(new { total = total, items = items });
             }
@@ -109,7 +132,75 @@ SELECT * FROM (
             using (var db = SqlAccess.Open())
             {
                 var snapshot = CardBiz.Snapshot(db, personId);
-                if (snapshot == null) return BsApi.Fail(HttpStatusCode.NotFound, "40914", "该人员尚未开户");
+                if (snapshot == null)
+                {
+                    // 已销户人员没有 ST_Card 行（销户时已删除），Snapshot 取不到；
+                    // 这里改为按人员 + 最近销户记录返回一个空账户，让「已注销人员」也能查看基本信息与历史流水。
+                    var closed = ClosedPerson(db, personId);
+                    if (closed == null) return BsApi.Fail(HttpStatusCode.NotFound, "40914", "人员不存在");
+
+                    var closedLogs = db.Query<CardLogRow>(@"
+SELECT TOP 10 ID_KEY AS idKey, Op_Type AS opType, Before_State AS beforeState, After_State AS afterState,
+       Refund_Amount AS refundAmount, Modify_Fee AS modifyFee, Op_User AS opUser, Op_Time AS opTime, Remark AS remark
+  FROM dbo.BS_CardLog WHERE Person_ID = @id ORDER BY Op_Time DESC", SqlSession.P("@id", personId));
+
+                    var isClosed = closed.closeDate != null;
+                    return BsApi.Ok(new
+                    {
+                        person = new
+                        {
+                            personId = personId,
+                            personNo = closed.personNo,
+                            personName = closed.personName,
+                            deptId = closed.deptId,
+                            deptNo = closed.deptNo,
+                            deptName = closed.deptName,
+                            cardNo = string.IsNullOrWhiteSpace(closed.cardNo) ? closed.lastCardNo : closed.cardNo,
+                            cardSn = closed.cardSn,
+                            personIsDel = closed.personIsDel,
+                        },
+                        account = new
+                        {
+                            typeNo = (string)null,
+                            typeName = (string)null,
+                            cardState = (int?)null,
+                            cardStateText = isClosed ? "已销户" : "未开户",
+                            allowedActions = new string[0],
+                            closed = isClosed,
+                            closeDate = closed.closeDate,
+                            newDate = (DateTime?)null,
+                            validDate = (DateTime?)null,
+                            cardUserNo = (string)null,
+                            updateTime = (DateTime?)null,
+                            lockReasonText = (string)null,
+                            lockTime = (DateTime?)null,
+                            pwdConfigured = 0,
+                        },
+                        amounts = new
+                        {
+                            balance = 0m,
+                            smallBalance = 0m,
+                            subsidyFund = 0m,
+                            icBalance = 0m,
+                            foregift = 0m,
+                            charge = 0m,
+                            balanceMismatch = false,
+                            mismatchNote = (string)null,
+                        },
+                        limits = new
+                        {
+                            minBalance = 0m,
+                            sfMaxFund = 0m,
+                            sfMaxDayFund = 0m,
+                            sfLimitTimes = 0,
+                            maxIcFunds = 0m,
+                            smallDiscount = 100,
+                            smallAccountMax = 0m,
+                            blackDays = 182,
+                        },
+                        recentLogs = closedLogs,
+                    });
+                }
 
                 var recent = db.Query<CardLogRow>(@"
 SELECT TOP 10 ID_KEY AS idKey, Op_Type AS opType, Before_State AS beforeState, After_State AS afterState,
@@ -133,6 +224,7 @@ SELECT TOP 10 ID_KEY AS idKey, Op_Type AS opType, Before_State AS beforeState, A
                         deptName = snapshot.deptName,
                         cardNo = snapshot.cardNo,
                         cardSn = snapshot.cardSn,
+                        personIsDel = snapshot.personIsDel,
                     },
                     account = new
                     {
@@ -141,6 +233,8 @@ SELECT TOP 10 ID_KEY AS idKey, Op_Type AS opType, Before_State AS beforeState, A
                         cardState = state,
                         cardStateText = CardState.Text(state),
                         allowedActions = CardState.AllowedActions(state),
+                        closed = false,
+                        closeDate = (DateTime?)null,
                         newDate = snapshot.newDate,
                         validDate = snapshot.validDate,
                         cardUserNo = snapshot.cardUserNo,
@@ -178,6 +272,7 @@ SELECT TOP 10 ID_KEY AS idKey, Op_Type AS opType, Before_State AS beforeState, A
 
         /// <summary>
         /// GET api/card/personal/{personId}/flows：统一流水（充值、取款、小账户转入、补贴、消费、换卡、销户退款）。
+        /// 时间区间按「日期」口径取半开区间 [起始日 00:00:00, 截止日次日 00:00:00)，截止日当天发生的流水也能查到。
         /// 单次查询时间跨度不超过 1 年；按类型分查后合并，避免对全部流水表做全表扫描。
         /// </summary>
         [HttpGet]
@@ -196,52 +291,24 @@ SELECT TOP 10 ID_KEY AS idKey, Op_Type AS opType, Before_State AS beforeState, A
             if (pageSize > 100) pageSize = 100;
 
             var endParsed = CardRules.ParseDate(endTime);
-            var end = endParsed == null ? DateTime.Today.AddDays(1).AddSeconds(-1) : endParsed.Value;
+            var endDay = endParsed == null ? DateTime.Today : endParsed.Value.Date;
+            var endExclusive = endDay.AddDays(1);
             var startParsed = CardRules.ParseDate(startTime);
-            var start = startParsed == null ? end.AddYears(-1) : startParsed.Value;
-            if (start > end) return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "开始时间不能晚于结束时间");
-            if (end.AddYears(-1) > start) return BsApi.Fail(HttpStatusCode.BadRequest, "40009", "单次查询时间跨度不能超过 1 年");
+            var start = startParsed == null ? endExclusive.AddYears(-1) : startParsed.Value.Date;
+            if (start > endDay) return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "开始时间不能晚于结束时间");
+            if (start < endExclusive.AddYears(-1)) return BsApi.Fail(HttpStatusCode.BadRequest, "40009", "单次查询时间跨度不能超过 1 年");
 
             var selected = ParseFlowTypes(types);
+            var end = endExclusive.AddSeconds(-1);
             using (var db = SqlAccess.Open())
             {
-                var union = new StringBuilder();
+                var body = BuildFlowUnionSql(selected);
                 var parameters = new List<SqlParameter>();
                 parameters.Add(SqlSession.P("@id", personId));
                 parameters.Add(SqlSession.P("@start", start));
-                parameters.Add(SqlSession.P("@end", end));
+                parameters.Add(SqlSession.P("@end", endExclusive));
 
-                if (selected.Contains("SUPPLY"))
-                    union.Append(@"
-UNION ALL SELECT f.Supply_Date AS flowTime, 'SUPPLY' AS flowType, f.Supply_Fund AS amount, 'IN' AS direction,
-       f.Card_Balance AS balance, '操作后余额' AS balanceLabel, f.User_No AS opUser, f.Remark AS remark, 'ST_SupplyFund' AS sourceTable
-  FROM dbo.ST_SupplyFund f WHERE f.Person_ID = @id AND f.Supply_Date BETWEEN @start AND @end");
-                if (selected.Contains("TAKE"))
-                    union.Append(@"
-UNION ALL SELECT f.Take_Date, 'TAKE', f.Take_Fund, 'OUT', f.Card_Balance, '操作后余额', f.User_No, f.Remark, 'ST_TakeFund'
-  FROM dbo.ST_TakeFund f WHERE f.Person_ID = @id AND f.Take_Date BETWEEN @start AND @end");
-                if (selected.Contains("TRANSFER"))
-                    union.Append(@"
-UNION ALL SELECT f.Transfer_Date, 'TRANSFER', f.Transfer_Fund, 'INNER', f.Card_Balance, '操作后余额', f.User_No, f.Remark, 'ST_TransferAccount'
-  FROM dbo.ST_TransferAccount f WHERE f.Person_ID = @id AND f.Transfer_Date BETWEEN @start AND @end");
-                if (selected.Contains("SUBSIDY"))
-                    union.Append(@"
-UNION ALL SELECT f.Subsidy_Date, 'SUBSIDY', f.Subsidy_Fund, 'IN', NULL, NULL, f.User_No, f.Remark, 'ST_Subsidy'
-  FROM dbo.ST_Subsidy f WHERE f.Person_ID = @id AND f.Subsidy_Date BETWEEN @start AND @end");
-                if (selected.Contains("CONSUME"))
-                    union.Append(@"
-UNION ALL SELECT f.Consume_Time, 'CONSUME', f.Consume_Fund, 'OUT', f.Card_Balance, '操作后余额', NULL, f.Remark, 'XF_Consume'
-  FROM dbo.XF_Consume f WHERE f.Person_ID = @id AND f.Consume_Time BETWEEN @start AND @end");
-                if (selected.Contains("ALTER"))
-                    union.Append(@"
-UNION ALL SELECT f.Alter_Date, 'ALTER', f.Alter_Fee, 'OUT', NULL, NULL, f.User_No, f.Remark, 'ST_AlterCard'
-  FROM dbo.ST_AlterCard f WHERE f.Person_ID = @id AND f.Alter_Date BETWEEN @start AND @end");
-                if (selected.Contains("DELETE"))
-                    union.Append(@"
-UNION ALL SELECT f.Del_Date, 'DELETE', f.Fact_Fund, 'OUT', NULL, NULL, f.User_No, f.Remark, 'ST_DeleteCard'
-  FROM dbo.ST_DeleteCard f WHERE f.Person_ID = @id AND f.Del_Date BETWEEN @start AND @end");
-
-                if (union.Length == 0)
+                if (body.Length == 0)
                     return BsApi.Ok(new
                     {
                         total = 0,
@@ -249,10 +316,8 @@ UNION ALL SELECT f.Del_Date, 'DELETE', f.Fact_Fund, 'OUT', NULL, NULL, f.User_No
                         start = start,
                         end = end,
                         types = selected.ToArray(),
+                        rangeDays = (endExclusive - start).TotalDays,
                     });
-
-                var text = union.ToString().TrimStart();
-                var body = text.Substring("UNION ALL".Length);
 
                 var total = db.ScalarInt("SELECT COUNT(1) FROM (" + body + ") f", parameters.ToArray());
                 parameters.Add(SqlSession.P("@offset", (page - 1) * pageSize));
@@ -271,8 +336,105 @@ SELECT * FROM (
                     start = start,
                     end = end,
                     types = selected.ToArray(),
-                    rangeDays = (end - start).TotalDays,
+                    rangeDays = (endExclusive - start).TotalDays,
                 });
+            }
+        }
+
+        /// <summary>
+        /// GET api/card/personal/{personId}/flows/export：按当前筛选条件（时间区间 + 流水类型）导出统一流水 xlsx，上限 5000 条。
+        /// 时间口径与列表一致：[起始日 00:00:00, 截止日次日 00:00:00)。
+        /// </summary>
+        [HttpGet]
+        [Route("{personId:int}/flows/export")]
+        [BsRequire("card:personal:export")]
+        public IHttpActionResult ExportFlows(
+            int personId,
+            string startTime = null,
+            string endTime = null,
+            string types = null)
+        {
+            var endParsed = CardRules.ParseDate(endTime);
+            var endDay = endParsed == null ? DateTime.Today : endParsed.Value.Date;
+            var endExclusive = endDay.AddDays(1);
+            var startParsed = CardRules.ParseDate(startTime);
+            var start = startParsed == null ? endExclusive.AddYears(-1) : startParsed.Value.Date;
+            if (start > endDay) return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "开始时间不能晚于结束时间");
+            if (start < endExclusive.AddYears(-1)) return BsApi.Fail(HttpStatusCode.BadRequest, "40009", "单次查询时间跨度不能超过 1 年");
+
+            var selected = ParseFlowTypes(types);
+            var userNo = BsIdentity.CurrentUserNo() ?? string.Empty;
+            using (var db = SqlAccess.Open())
+            {
+                // 已销户人员没有 ST_Card 行，但历史流水仍可导出，表头用人员信息兜底
+                var snapshot = CardBiz.Snapshot(db, personId);
+                var closedPerson = snapshot == null ? ClosedPerson(db, personId) : null;
+                if (snapshot == null && closedPerson == null) return BsApi.Fail(HttpStatusCode.NotFound, "40914", "人员不存在");
+                var personNoText = snapshot != null ? snapshot.personNo : closedPerson.personNo;
+                var personNameText = snapshot != null ? snapshot.personName : closedPerson.personName;
+                var deptNameText = snapshot != null ? snapshot.deptName : closedPerson.deptName;
+                var cardNoText = snapshot != null
+                    ? snapshot.cardNo
+                    : (string.IsNullOrWhiteSpace(closedPerson.cardNo) ? closedPerson.lastCardNo : closedPerson.cardNo);
+
+                var body = BuildFlowUnionSql(selected);
+                var flows = body.Length == 0
+                    ? new List<CardFlowRow>()
+                    : db.Query<CardFlowRow>("SELECT * FROM (" + body + ") t ORDER BY t.flowTime DESC",
+                        SqlSession.P("@id", personId), SqlSession.P("@start", start), SqlSession.P("@end", endExclusive));
+
+                var typeText = string.Join("、", selected.Select(FlowTypeText));
+                var rows = new List<string[]>();
+                rows.Add(new[] { "统一流水", string.Empty, string.Empty, string.Empty });
+                rows.Add(new[] { "人员编号", personNoText ?? string.Empty, "姓名", personNameText ?? string.Empty });
+                rows.Add(new[] { "部门", deptNameText ?? string.Empty, "卡号", cardNoText ?? string.Empty });
+                rows.Add(new[]
+                {
+                    "查询区间",
+                    start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " 至 " + endDay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    "流水类型",
+                    typeText,
+                });
+                rows.Add(new[]
+                {
+                    "导出时间",
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+                    "操作员",
+                    userNo,
+                });
+                rows.Add(new[]
+                {
+                    "记录数",
+                    Math.Min(flows.Count, 5000).ToString(CultureInfo.InvariantCulture),
+                    "上限",
+                    "5000",
+                });
+                rows.Add(new string[0]);
+                rows.Add(new[] { "时间", "类型", "金额", "方向", "余额快照", "操作员", "备注", "来源表" });
+
+                foreach (var flow in flows.Take(5000))
+                {
+                    rows.Add(new[]
+                    {
+                        flow.flowTime == null ? string.Empty : flow.flowTime.Value.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+                        FlowTypeText(flow.flowType),
+                        (flow.amount ?? 0m).ToString("0.00", CultureInfo.InvariantCulture),
+                        DirectionText(flow.direction),
+                        flow.balance == null ? string.Empty : flow.balance.Value.ToString("0.00", CultureInfo.InvariantCulture),
+                        flow.opUser ?? string.Empty,
+                        flow.remark ?? string.Empty,
+                        flow.sourceTable ?? string.Empty,
+                    });
+                }
+
+                var bytes = CardXlsx.Build("统一流水", rows, new[] { 2 });
+                var personKey = personNoText ?? personId.ToString(CultureInfo.InvariantCulture);
+                var fileName = "统一流水_" + personKey + "_" + DateTime.Now.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + ".xlsx";
+
+                BsAudit.Log("card-personal", "export-flows", "card", personId.ToString(CultureInfo.InvariantCulture),
+                    null, new { flowCount = Math.Min(flows.Count, 5000), start = start, end = endExclusive, fileName = fileName });
+
+                return ResponseMessage(FileContent(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName));
             }
         }
 
@@ -287,7 +449,7 @@ SELECT * FROM (
             using (var db = SqlAccess.Open())
             {
                 var snapshot = CardBiz.Snapshot(db, personId);
-                if (snapshot == null) return BsApi.Fail(HttpStatusCode.NotFound, "40914", "该人员尚未开户");
+                if (snapshot == null) return BsApi.Fail(HttpStatusCode.NotFound, "40914", "该人员尚未开户或已销户，不能修改卡密码");
 
                 var state = snapshot.cardState ?? 0;
                 if (state == CardState.Frozen)
@@ -385,49 +547,36 @@ SELECT * FROM (
             using (var db = SqlAccess.Open())
             {
                 var snapshot = CardBiz.Snapshot(db, personId);
-                if (snapshot == null) return BsApi.Fail(HttpStatusCode.NotFound, "40914", "该人员尚未开户");
+                var closedPerson = snapshot == null ? ClosedPerson(db, personId) : null;
+                if (snapshot == null && closedPerson == null) return BsApi.Fail(HttpStatusCode.NotFound, "40914", "人员不存在");
+                var isClosed = snapshot == null;
+                var personNoText = snapshot != null ? snapshot.personNo : closedPerson.personNo;
+                var personNameText = snapshot != null ? snapshot.personName : closedPerson.personName;
+                var deptNameText = snapshot != null ? snapshot.deptName : closedPerson.deptName;
+                var cardNoText = snapshot != null
+                    ? snapshot.cardNo
+                    : (string.IsNullOrWhiteSpace(closedPerson.cardNo) ? closedPerson.lastCardNo : closedPerson.cardNo);
+                var stateText = isClosed ? "已销户" : CardState.Text(snapshot.cardState);
 
                 var userNo = BsIdentity.CurrentUserNo() ?? string.Empty;
-                var end = DateTime.Now;
-                var start = end.AddYears(-1);
-                var flows = db.Query<CardFlowRow>(@"
-SELECT * FROM (
-    SELECT f.Supply_Date AS flowTime, 'SUPPLY' AS flowType, f.Supply_Fund AS amount, 'IN' AS direction,
-           f.Card_Balance AS balance, f.User_No AS opUser, f.Remark AS remark, 'ST_SupplyFund' AS sourceTable
-      FROM dbo.ST_SupplyFund f WHERE f.Person_ID = @id AND f.Supply_Date BETWEEN @start AND @end
-    UNION ALL
-    SELECT f.Take_Date, 'TAKE', f.Take_Fund, 'OUT', f.Card_Balance, f.User_No, f.Remark, 'ST_TakeFund'
-      FROM dbo.ST_TakeFund f WHERE f.Person_ID = @id AND f.Take_Date BETWEEN @start AND @end
-    UNION ALL
-    SELECT f.Transfer_Date, 'TRANSFER', f.Transfer_Fund, 'INNER', f.Card_Balance, f.User_No, f.Remark, 'ST_TransferAccount'
-      FROM dbo.ST_TransferAccount f WHERE f.Person_ID = @id AND f.Transfer_Date BETWEEN @start AND @end
-    UNION ALL
-    SELECT f.Subsidy_Date, 'SUBSIDY', f.Subsidy_Fund, 'IN', NULL, f.User_No, f.Remark, 'ST_Subsidy'
-      FROM dbo.ST_Subsidy f WHERE f.Person_ID = @id AND f.Subsidy_Date BETWEEN @start AND @end
-    UNION ALL
-    SELECT f.Consume_Time, 'CONSUME', f.Consume_Fund, 'OUT', f.Card_Balance, NULL, f.Remark, 'XF_Consume'
-      FROM dbo.XF_Consume f WHERE f.Person_ID = @id AND f.Consume_Time BETWEEN @start AND @end
-    UNION ALL
-    SELECT f.Alter_Date, 'ALTER', f.Alter_Fee, 'OUT', NULL, f.User_No, f.Remark, 'ST_AlterCard'
-      FROM dbo.ST_AlterCard f WHERE f.Person_ID = @id AND f.Alter_Date BETWEEN @start AND @end
-    UNION ALL
-    SELECT f.Del_Date, 'DELETE', f.Fact_Fund, 'OUT', NULL, f.User_No, f.Remark, 'ST_DeleteCard'
-      FROM dbo.ST_DeleteCard f WHERE f.Person_ID = @id AND f.Del_Date BETWEEN @start AND @end
-) t ORDER BY t.flowTime DESC",
-                    SqlSession.P("@id", personId), SqlSession.P("@start", start), SqlSession.P("@end", end));
+                var endExclusive = DateTime.Today.AddDays(1);
+                var start = endExclusive.AddYears(-1);
+                var flows = db.Query<CardFlowRow>("SELECT * FROM (" + BuildFlowUnionSql(ParseFlowTypes(null)) + ") t ORDER BY t.flowTime DESC",
+                    SqlSession.P("@id", personId), SqlSession.P("@start", start), SqlSession.P("@end", endExclusive));
 
                 var rows = new List<string[]>();
                 rows.Add(new[] { "个人账户明细", string.Empty, string.Empty });
-                rows.Add(new[] { "人员编号", snapshot.personNo ?? string.Empty, "姓名", snapshot.personName ?? string.Empty });
-                rows.Add(new[] { "部门", snapshot.deptName ?? string.Empty, "卡号", snapshot.cardNo ?? string.Empty });
-                rows.Add(new[] { "卡类", (snapshot.typeNo ?? string.Empty) + " " + (snapshot.typeName ?? string.Empty), "卡状态", CardState.Text(snapshot.cardState) });
-                rows.Add(new[] { "主账户余额", (snapshot.balance ?? 0m).ToString("0.00", CultureInfo.InvariantCulture), "小账户余额", (snapshot.smallBalance ?? 0m).ToString("0.00", CultureInfo.InvariantCulture) });
-                rows.Add(new[] { "补贴余额", (snapshot.subsidyFund ?? 0m).ToString("0.00", CultureInfo.InvariantCulture), "IC 余额", (snapshot.icBalance ?? 0m).ToString("0.00", CultureInfo.InvariantCulture) });
-                rows.Add(new[] { "押金", (snapshot.foregift ?? 0m).ToString("0.00", CultureInfo.InvariantCulture), "卡费", (snapshot.charge ?? 0m).ToString("0.00", CultureInfo.InvariantCulture) });
+                rows.Add(new[] { "人员编号", personNoText ?? string.Empty, "姓名", personNameText ?? string.Empty });
+                rows.Add(new[] { "部门", deptNameText ?? string.Empty, "卡号", cardNoText ?? string.Empty });
+                rows.Add(new[] { "卡类", isClosed ? string.Empty : (snapshot.typeNo ?? string.Empty) + " " + (snapshot.typeName ?? string.Empty), "卡状态", stateText });
+                rows.Add(new[] { "主账户余额", (isClosed ? 0m : (snapshot.balance ?? 0m)).ToString("0.00", CultureInfo.InvariantCulture), "小账户余额", (isClosed ? 0m : (snapshot.smallBalance ?? 0m)).ToString("0.00", CultureInfo.InvariantCulture) });
+                rows.Add(new[] { "押金", (isClosed ? 0m : (snapshot.foregift ?? 0m)).ToString("0.00", CultureInfo.InvariantCulture), "卡费", (isClosed ? 0m : (snapshot.charge ?? 0m)).ToString("0.00", CultureInfo.InvariantCulture) });
                 rows.Add(new[]
                 {
                     "有效期",
-                    snapshot.validDate == null ? string.Empty : snapshot.validDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    snapshot == null
+                        ? (isClosed ? "已销户" : string.Empty)
+                        : (snapshot.validDate == null ? string.Empty : snapshot.validDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
                     "导出时间",
                     DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
                 });
@@ -436,7 +585,7 @@ SELECT * FROM (
                     "操作员",
                     userNo,
                     "流水区间",
-                    start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " 至 " + end.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " 至 " + endExclusive.AddSeconds(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 });
                 rows.Add(new string[0]);
                 rows.Add(new[] { "时间", "类型", "金额", "方向", "余额快照", "操作员", "备注", "来源表" });
@@ -457,7 +606,7 @@ SELECT * FROM (
                 }
 
                 var bytes = CardXlsx.Build("个人账户", rows, new[] { 2 });
-                var personKey = snapshot.personNo ?? personId.ToString(CultureInfo.InvariantCulture);
+                var personKey = personNoText ?? personId.ToString(CultureInfo.InvariantCulture);
                 var fileName = "个人账户_" + personKey + "_" + DateTime.Now.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + ".xlsx";
 
                 BsAudit.Log("card-personal", "export", "card", personId.ToString(CultureInfo.InvariantCulture),
@@ -489,6 +638,46 @@ SELECT * FROM (
             return response;
         }
 
+        /// <summary>
+        /// 拼装统一流水 UNION 主体（不含首个 UNION ALL）。参数固定为 @id / @start / @end，
+        /// 时间条件统一用半开区间 [@start, @end)，@end 传「截止日次日 00:00:00」，截止日当天记录不会被漏掉。
+        /// </summary>
+        private static string BuildFlowUnionSql(HashSet<string> selected)
+        {
+            var union = new StringBuilder();
+            if (selected.Contains("SUPPLY"))
+                union.Append(@"
+UNION ALL SELECT f.Supply_Date AS flowTime, 'SUPPLY' AS flowType, f.Supply_Fund AS amount, 'IN' AS direction,
+       f.Card_Balance AS balance, '操作后余额' AS balanceLabel, f.User_No AS opUser, f.Remark AS remark, 'ST_SupplyFund' AS sourceTable
+  FROM dbo.ST_SupplyFund f WHERE f.Person_ID = @id AND f.Supply_Date >= @start AND f.Supply_Date < @end");
+            if (selected.Contains("TAKE"))
+                union.Append(@"
+UNION ALL SELECT f.Take_Date, 'TAKE', f.Take_Fund, 'OUT', f.Card_Balance, '操作后余额', f.User_No, f.Remark, 'ST_TakeFund'
+  FROM dbo.ST_TakeFund f WHERE f.Person_ID = @id AND f.Take_Date >= @start AND f.Take_Date < @end");
+            if (selected.Contains("TRANSFER"))
+                union.Append(@"
+UNION ALL SELECT f.Transfer_Date, 'TRANSFER', f.Transfer_Fund, 'INNER', f.Card_Balance, '操作后余额', f.User_No, f.Remark, 'ST_TransferAccount'
+  FROM dbo.ST_TransferAccount f WHERE f.Person_ID = @id AND f.Transfer_Date >= @start AND f.Transfer_Date < @end");
+            if (selected.Contains("SUBSIDY"))
+                union.Append(@"
+UNION ALL SELECT f.Subsidy_Date, 'SUBSIDY', f.Subsidy_Fund, 'IN', NULL, NULL, f.User_No, f.Remark, 'ST_Subsidy'
+  FROM dbo.ST_Subsidy f WHERE f.Person_ID = @id AND f.Subsidy_Date >= @start AND f.Subsidy_Date < @end");
+            if (selected.Contains("CONSUME"))
+                union.Append(@"
+UNION ALL SELECT f.Consume_Time, 'CONSUME', f.Consume_Fund, 'OUT', f.Card_Balance, '操作后余额', NULL, f.Remark, 'XF_Consume'
+  FROM dbo.XF_Consume f WHERE f.Person_ID = @id AND f.Consume_Time >= @start AND f.Consume_Time < @end");
+            if (selected.Contains("ALTER"))
+                union.Append(@"
+UNION ALL SELECT f.Alter_Date, 'ALTER', f.Alter_Fee, 'OUT', NULL, NULL, f.User_No, f.Remark, 'ST_AlterCard'
+  FROM dbo.ST_AlterCard f WHERE f.Person_ID = @id AND f.Alter_Date >= @start AND f.Alter_Date < @end");
+            if (selected.Contains("DELETE"))
+                union.Append(@"
+UNION ALL SELECT f.Del_Date, 'DELETE', f.Fact_Fund, 'OUT', NULL, NULL, f.User_No, f.Remark, 'ST_DeleteCard'
+  FROM dbo.ST_DeleteCard f WHERE f.Person_ID = @id AND f.Del_Date >= @start AND f.Del_Date < @end");
+            if (union.Length == 0) return string.Empty;
+            return union.ToString().TrimStart().Substring("UNION ALL".Length);
+        }
+
         private static HashSet<string> ParseFlowTypes(string types)
         {
             if (string.IsNullOrWhiteSpace(types)) return new HashSet<string>(AllFlowTypes, StringComparer.OrdinalIgnoreCase);
@@ -515,6 +704,26 @@ SELECT * FROM (
             return type ?? string.Empty;
         }
 
+        /// <summary>
+        /// 已销户人员（ST_Card 无行）的人员信息：用最近一次 ST_DeleteCard 记录补出卡号与销户时间。
+        /// 人员不存在时返回 null。
+        /// </summary>
+        private static CardClosedPersonRow ClosedPerson(SqlSession db, int personId)
+        {
+            return db.QuerySingle<CardClosedPersonRow>(@"
+SELECT p.Person_ID AS personId, p.Person_No AS personNo, p.Person_Name AS personName,
+       d.Dept_ID AS deptId, d.Dept_No AS deptNo, d.Dept_Name AS deptName,
+       RTRIM(p.Card_No) AS cardNo, p.Card_SN AS cardSn, p.Is_Del AS personIsDel,
+       delc.Card_No AS lastCardNo, delc.Del_Date AS closeDate
+  FROM dbo.ST_Person p
+  LEFT JOIN dbo.ST_Department d ON d.Dept_ID = p.Dept_ID
+  OUTER APPLY (SELECT TOP 1 dc.Card_No, dc.Del_Date
+                 FROM dbo.ST_DeleteCard dc
+                WHERE dc.Person_ID = p.Person_ID
+                ORDER BY dc.Del_Date DESC) delc
+ WHERE p.Person_ID = @id", SqlSession.P("@id", personId));
+        }
+
         private static string DirectionText(string direction)
         {
             var value = (direction ?? string.Empty).ToUpperInvariant();
@@ -539,9 +748,29 @@ SELECT * FROM (
         public string cardStateText { get; set; }
         public decimal? balance { get; set; }
         public decimal? smallBalance { get; set; }
-        public decimal? subsidyFund { get; set; }
-        public decimal? icBalance { get; set; }
+        /// <summary>人员是否已注销：只取 ST_Person.Is_Del，0 在册、1 注销</summary>
+        public bool? personIsDel { get; set; }
+        /// <summary>是否已销户：ST_Card 无行且 ST_DeleteCard 有记录</summary>
+        public bool? closed { get; set; }
+        /// <summary>最近一次销户时间</summary>
+        public DateTime? closeDate { get; set; }
         public DateTime? validDate { get; set; }
+    }
+
+    /// <summary>已销户人员（ST_Card 无行）的人员信息，卡号与销户时间取自最近一次销户记录。</summary>
+    public class CardClosedPersonRow
+    {
+        public int personId { get; set; }
+        public string personNo { get; set; }
+        public string personName { get; set; }
+        public int? deptId { get; set; }
+        public string deptNo { get; set; }
+        public string deptName { get; set; }
+        public string cardNo { get; set; }
+        public string cardSn { get; set; }
+        public bool? personIsDel { get; set; }
+        public string lastCardNo { get; set; }
+        public DateTime? closeDate { get; set; }
     }
 
     public class CardFlowRow

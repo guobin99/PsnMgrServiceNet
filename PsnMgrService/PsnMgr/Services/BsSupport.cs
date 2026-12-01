@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.Entity;
 using System.Data.SqlClient;
@@ -520,13 +520,17 @@ namespace PsnMgr.Bs
 
     /// <summary>接口功能权限过滤器：声明在 Action 上，缺省不放行。</summary>
     [AttributeUsage(AttributeTargets.Method | AttributeTargets.Class, AllowMultiple = false)]
+    /// <summary>
+    /// 接口功能权限过滤器。支持多权限码「任一命中即放行」，用于出纳授权这类
+    /// card 域与 system 域共存的兼容场景。
+    /// </summary>
     public class BsRequireAttribute : AuthorizationFilterAttribute
     {
-        private readonly string _permission;
+        private readonly string[] _permissions;
 
-        public BsRequireAttribute(string permission)
+        public BsRequireAttribute(params string[] permissions)
         {
-            _permission = permission;
+            _permissions = permissions ?? new string[0];
         }
 
         public override void OnAuthorization(HttpActionContext actionContext)
@@ -539,21 +543,25 @@ namespace PsnMgr.Bs
                 return;
             }
 
-            bool allowed;
+            bool allowed = false;
             try
             {
-                allowed = BsPermission.Has(userNo, _permission);
+                foreach (var permission in _permissions)
+                {
+                    if (string.IsNullOrWhiteSpace(permission)) continue;
+                    if (BsPermission.Has(userNo, permission)) { allowed = true; break; }
+                }
             }
             catch (Exception ex)
             {
-                LogManager.GetLogger("BsRequire").Error("权限校验失败：" + _permission, ex);
+                LogManager.GetLogger("BsRequire").Error("权限校验失败：" + string.Join(",", _permissions), ex);
                 actionContext.Response = BsApi.Response(HttpStatusCode.InternalServerError, "50001", "权限校验失败");
                 return;
             }
 
             if (!allowed)
             {
-                actionContext.Response = BsApi.Response(HttpStatusCode.Forbidden, "40301", "缺少权限：" + _permission);
+                actionContext.Response = BsApi.Response(HttpStatusCode.Forbidden, "40301", "缺少权限：" + string.Join(" 或 ", _permissions));
             }
         }
     }

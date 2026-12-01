@@ -4,6 +4,8 @@ using System.Data.SqlClient;
 using System.Globalization;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Web.Http;
 using PsnMgr.Bs;
 
@@ -37,6 +39,8 @@ SELECT c.Person_ID             AS personId,
        c.Card_Charge           AS charge,
        c.Card_NewDate          AS newDate,
        c.Card_ValidDate        AS validDate,
+       c.Card_Password         AS cardPassword,
+       CASE WHEN LEN(ISNULL(c.Card_Password, '')) > 0 THEN 1 ELSE 0 END AS pwdConfigured,
        c.User_No               AS cardUserNo,
        c.Update_Time           AS updateTime,
        ct.Validity             AS validity,
@@ -148,8 +152,101 @@ SELECT * FROM (
                 foreach (var item in items)
                 {
                     item.cardStateText = CardState.Text(item.cardState);
+                    // 卡密码：Card_Password 存的是 CS 后台 EncryptStr 的密文，这里按同一算法还原成明文供柜面核对
+                    item.cardPassword = string.IsNullOrWhiteSpace(item.cardPassword)
+                        ? null
+                        : CardCrypto.DecryptPassword(item.cardPassword);
+                    item.pwdConfigured = string.IsNullOrWhiteSpace(item.cardPassword) ? 0 : 1;
                 }
                 return BsApi.Ok(new { total, items });
+            }
+        }
+
+        /// <summary>GET api/card/accounts/export：按筛选条件导出已开户账户 xlsx。</summary>
+        [HttpGet]
+        [Route("export")]
+        [BsRequire("card:accountOpen:view")]
+        public IHttpActionResult Export(string keyword = null, string typeNo = null, int? cardState = null,
+            int? deptId = null, bool includeChildren = true, bool includeDeleted = false)
+        {
+            const int limit = 20000;
+            using (var db = SqlAccess.Open())
+            {
+                var parameters = new List<SqlParameter>();
+                var where = new List<string>();
+                where.Add(includeDeleted ? "1 = 1" : "ISNULL(p.Is_Del, 0) = 0");
+
+                if (!string.IsNullOrWhiteSpace(keyword))
+                {
+                    where.Add("(p.Person_No LIKE @kw OR p.Person_Name LIKE @kw OR p.Card_No LIKE @kw OR p.id_number LIKE @kw)");
+                    parameters.Add(SqlSession.P("@kw", "%" + keyword.Trim() + "%"));
+                }
+                if (deptId != null)
+                {
+                    if (includeChildren)
+                    {
+                        var deptNo = db.Scalar("SELECT Dept_No FROM dbo.ST_Department WHERE Dept_ID = @id",
+                            SqlSession.P("@id", deptId.Value)) as string ?? string.Empty;
+                        where.Add("(p.Dept_ID = @deptId OR d.Dept_No LIKE @deptLike)");
+                        parameters.Add(SqlSession.P("@deptId", deptId.Value));
+                        parameters.Add(SqlSession.P("@deptLike", deptNo + "%"));
+                    }
+                    else
+                    {
+                        where.Add("p.Dept_ID = @deptId");
+                        parameters.Add(SqlSession.P("@deptId", deptId.Value));
+                    }
+                }
+                if (!string.IsNullOrWhiteSpace(typeNo))
+                {
+                    where.Add("RTRIM(c.Type_No) = @typeNo");
+                    parameters.Add(SqlSession.P("@typeNo", typeNo.Trim()));
+                }
+                if (cardState != null)
+                {
+                    where.Add("ISNULL(c.Card_State, 0) = @state");
+                    parameters.Add(SqlSession.P("@state", cardState.Value));
+                }
+
+                var filter = string.Join(" AND ", where);
+                var rows = db.Query<CardAccountRow>(AccountSelect + " WHERE " + filter + " ORDER BY d.Dept_No, p.Person_No",
+                    parameters.ToArray());
+                if (rows.Count > limit) return BsApi.BadRequest("导出上限 " + limit + " 行，请缩小查询范围");
+
+                var table = new List<string[]>();
+                table.Add(new[]
+                {
+                    "人员编号", "姓名", "部门", "卡号", "卡类", "状态", "主账户", "小账户", "押金",
+                    "开户时间", "有效期", "卡密码", "操作员", "更新时间",
+                });
+                foreach (var row in rows)
+                {
+                    var typeText = row.typeNo == null ? string.Empty : (row.typeNo + " " + (row.typeName ?? string.Empty)).Trim();
+                    var pwd = string.IsNullOrWhiteSpace(row.cardPassword) ? string.Empty : CardCrypto.DecryptPassword(row.cardPassword);
+                    table.Add(new[]
+                    {
+                        row.personNo ?? string.Empty,
+                        row.personName ?? string.Empty,
+                        row.deptName ?? string.Empty,
+                        row.cardNo ?? string.Empty,
+                        typeText,
+                        CardState.Text(row.cardState),
+                        (row.balance ?? 0m).ToString("0.00", CultureInfo.InvariantCulture),
+                        (row.smallBalance ?? 0m).ToString("0.00", CultureInfo.InvariantCulture),
+                        (row.foregift ?? 0m).ToString("0.00", CultureInfo.InvariantCulture),
+                        row.newDate == null ? string.Empty : row.newDate.Value.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
+                        row.validDate == null ? "长期" : row.validDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                        pwd,
+                        row.cardUserNo ?? string.Empty,
+                        row.updateTime == null ? string.Empty : row.updateTime.Value.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
+                    });
+                }
+
+                var bytes = CardXlsx.Build("已开户账户", table, null);
+                BsAudit.Log("card-account", "export", "card", null, null,
+                    new { total = rows.Count, keyword, deptId, typeNo, cardState });
+                return ResponseMessage(FileContent(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "accounts_" + DateTime.Now.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + ".xlsx"));
             }
         }
 
@@ -177,6 +274,8 @@ SELECT RTRIM(t.Type_No) AS typeNo, t.Type_Name AS typeName, ISNULL(t.Validity, 0
  WHERE ISNULL(t.Is_Del, 0) = 0
  ORDER BY t.Type_No");
 
+                // 卡类型取「账户信息设置」的唯一记录；只有 IC 卡才有小账户（电子钱包）概念
+                var cardType = CardBiz.CardInfoCardType(db);
                 return BsApi.Ok(new
                 {
                     items = types,
@@ -185,6 +284,8 @@ SELECT RTRIM(t.Type_No) AS typeNo, t.Type_Name AS typeName, ISNULL(t.Validity, 0
                     supplyRemark = CardBiz.Config(db, "Card.Open.SupplyRemark", "开户充值"),
                     pwdVerifyMode = CardBiz.Config(db, "Card.PwdVerify.Mode", "Card"),
                     blacklistCheck = CardBiz.ConfigInt(db, "Card.Open.CheckBlacklist", 1),
+                    cardType,
+                    isIcCard = CardBiz.IsIcCardType(cardType),
                 });
             }
         }
@@ -277,6 +378,10 @@ SELECT RTRIM(Type_No) AS typeNo, Type_Name AS typeName, ISNULL(Validity, 0) AS v
                 if (cardType == null) return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "卡类不存在");
                 if (cardType.isDel == true) return BsApi.Fail(HttpStatusCode.BadRequest, "40010", "卡类已停用，请重新选择");
 
+                // 卡序列号只对 IC 卡启用：账户信息登记的卡类型不是 IC 卡时不允许录入
+                if (cardSn.Length > 0 && !CardBiz.IsIcCardType(CardBiz.CardInfoCardType(db)))
+                    return BsApi.Fail(HttpStatusCode.BadRequest, "40014", "账户信息登记的卡类型不是 IC 卡，不启用卡序列号");
+
                 // ST_CardInfo 为全局单记录参数表，开户直接取该唯一记录，不按卡类匹配
                 var info = db.QuerySingle<CardInfoLite>(@"
 SELECT TOP 1 ISNULL(Card_Foregift, 0) AS foregift, ISNULL(Card_Charge, 0) AS charge,
@@ -289,6 +394,9 @@ SELECT TOP 1 ISNULL(Card_Foregift, 0) AS foregift, ISNULL(Card_Charge, 0) AS cha
 
                 if (smallFund > 0)
                 {
+                    // 小账户（电子钱包）只存在于 IC 卡；非 IC 卡不允许开户转入
+                    if (!CardBiz.IsIcCardType(CardBiz.CardInfoCardType(db)))
+                        return BsApi.Fail(HttpStatusCode.BadRequest, "40009", "账户信息登记的卡类型不是 IC 卡，不支持小账户金额");
                     if (smallMax <= 0)
                         return BsApi.Fail(HttpStatusCode.BadRequest, "40009", "卡务参数未设置小账户上限，不允许转入小账户");
                     if (smallFund > smallMax)
@@ -357,11 +465,12 @@ VALUES
                         SqlSession.P("@psd", encryptedCardNo),
                         SqlSession.P("@id", request.PersonId));
 
+                    // Card_Balance 记录「充值前账户余额」，开户时账户尚未充值，因此为 0
                     db.Exec(@"INSERT INTO dbo.ST_SupplyFund (Person_ID, Supply_Fund, Card_Balance, User_No, Remark)
                               VALUES (@id, @fund, @balance, @user, @remark)",
                         SqlSession.P("@id", request.PersonId),
                         SqlSession.P("@fund", mainFund),
-                        SqlSession.P("@balance", mainFund),
+                        SqlSession.P("@balance", 0m),
                         SqlSession.P("@user", userNo),
                         SqlSession.P("@remark", supplyRemark));
 
@@ -526,6 +635,9 @@ SELECT RTRIM(Type_No) AS typeNo, Type_Name AS typeName, ISNULL(Validity, 0) AS v
                 var foregift = snapshot.foregift ?? 0m;
                 var charge = snapshot.charge ?? 0m;
                 var refund = balance + small + foregift;
+                // 补贴余额（ST_Card.Subsidy_Fund）由消费子系统发放，不参与退款计算；
+                // 该功能暂不启用，试算结果不再返回，避免柜面误以为补贴可退。
+                var cardType = CardBiz.CardInfoCardType(db);
 
                 return BsApi.Ok(new
                 {
@@ -543,7 +655,8 @@ SELECT RTRIM(Type_No) AS typeNo, Type_Name AS typeName, ISNULL(Validity, 0) AS v
                     foregift,
                     charge,
                     icBalance = snapshot.icBalance ?? 0m,
-                    subsidyFund = snapshot.subsidyFund ?? 0m,
+                    cardType,
+                    isIcCard = CardBiz.IsIcCardType(cardType),
                     refundFund = refund,
                     dbFund = refund,
                     newDate = snapshot.newDate,
@@ -608,7 +721,10 @@ SELECT RTRIM(Type_No) AS typeNo, Type_Name AS typeName, ISNULL(Validity, 0) AS v
                 var charge = snapshot.charge ?? 0m;
                 var dbFund = balance + small + foregift;
 
-                var refund = request.ReadCardBalance == null ? dbFund : request.ReadCardBalance.Value + small + foregift;
+                // 读卡值优先，但只对 IC 卡有效：非 IC 卡无卡内余额概念，一律以库值为准，
+                // 忽略前端传入的读卡值，避免把手工填写的数字当成真实退款依据。
+                var useReadCard = request.ReadCardBalance != null && CardBiz.IsIcCardType(CardBiz.CardInfoCardType(db));
+                var refund = useReadCard ? request.ReadCardBalance.Value + small + foregift : dbFund;
                 if (refund < 0) return BsApi.Fail(HttpStatusCode.BadRequest, "40009", "退款金额不能为负数");
                 if (request.RefundFund != null && decimal.Round(request.RefundFund.Value, 2) != decimal.Round(refund, 2))
                     return BsApi.Fail(HttpStatusCode.Conflict, "40916",
@@ -732,12 +848,12 @@ VALUES
             }
         }
 
-        /// <summary>GET api/card/accounts/close-records：销卡记录查询。</summary>
+        /// <summary>GET api/card/accounts/close-records：销卡记录查询（支持按部门、销卡时间区间）。</summary>
         [HttpGet]
         [Route("close-records")]
         [BsRequire("card:accountOpen:view")]
         public IHttpActionResult CloseRecords(string keyword = null, string from = null, string to = null,
-            int page = 1, int pageSize = 20)
+            int? deptId = null, bool includeChildren = true, int page = 1, int pageSize = 20)
         {
             page = CardRules.ClampPage(page);
             pageSize = CardRules.ClampPageSize(pageSize, 20);
@@ -753,6 +869,66 @@ VALUES
                     where.Add("(p.Person_No LIKE @kw OR p.Person_Name LIKE @kw OR d.Card_No LIKE @kw)");
                     parameters.Add(SqlSession.P("@kw", "%" + keyword.Trim() + "%"));
                 }
+                var deptFiltered = AppendDeptFilter(db, where, parameters, deptId, includeChildren);
+                var fromDate = CardRules.ParseDate(from);
+                if (fromDate != null)
+                {
+                    where.Add("d.Del_Date >= @from");
+                    parameters.Add(SqlSession.P("@from", fromDate.Value.Date));
+                }
+                var toDate = CardRules.ParseDate(to);
+                if (toDate != null)
+                {
+                    where.Add("d.Del_Date < @to");
+                    parameters.Add(SqlSession.P("@to", toDate.Value.Date.AddDays(1)));
+                }
+                var filter = string.Join(" AND ", where);
+                var deptJoin = deptFiltered ? "LEFT JOIN dbo.ST_Department dep ON dep.Dept_ID = p.Dept_ID " : string.Empty;
+
+                var total = db.ScalarInt(
+                    "SELECT COUNT(1) FROM dbo.ST_DeleteCard d LEFT JOIN dbo.ST_Person p ON p.Person_ID = d.Person_ID " +
+                    deptJoin + "WHERE " + filter, parameters.ToArray());
+                parameters.Add(SqlSession.P("@offset", (page - 1) * pageSize));
+                parameters.Add(SqlSession.P("@size", pageSize));
+
+                var items = db.Query<CardCloseRecordRow>(@"
+SELECT * FROM (
+    SELECT d.ID_KEY AS idKey, d.Person_ID AS personId, p.Person_No AS personNo, p.Person_Name AS personName,
+           dep.Dept_Name AS deptName,
+           d.Card_No AS cardNo, d.New_Date AS newDate, d.Del_Date AS delDate,
+           d.Back_Fund AS backFund, d.Fact_Fund AS factFund, d.Back_SmallFund AS backSmallFund,
+           d.Back_Foregift AS backForegift, d.Card_Charge AS cardCharge,
+           d.User_No AS userNo, d.New_User_No AS newUserNo, d.Remark AS remark,
+           ROW_NUMBER() OVER (ORDER BY d.Del_Date DESC, d.ID_KEY DESC) AS RowNum
+      FROM dbo.ST_DeleteCard d
+      LEFT JOIN dbo.ST_Person p ON p.Person_ID = d.Person_ID
+      LEFT JOIN dbo.ST_Department dep ON dep.Dept_ID = p.Dept_ID
+     WHERE " + filter + @"
+) t WHERE t.RowNum > @offset AND t.RowNum <= @offset + @size ORDER BY t.RowNum", parameters.ToArray());
+
+                return BsApi.Ok(new { total, items });
+            }
+        }
+
+        /// <summary>GET api/card/accounts/close-records/export：按销卡时间区间导出销卡记录 xlsx。</summary>
+        [HttpGet]
+        [Route("close-records/export")]
+        [BsRequire("card:accountOpen:view")]
+        public IHttpActionResult ExportCloseRecords(string keyword = null, string from = null, string to = null,
+            int? deptId = null, bool includeChildren = true)
+        {
+            const int limit = 20000;
+            using (var db = SqlAccess.Open())
+            {
+                var parameters = new List<SqlParameter>();
+                var where = new List<string>();
+                where.Add("1 = 1");
+                if (!string.IsNullOrWhiteSpace(keyword))
+                {
+                    where.Add("(p.Person_No LIKE @kw OR p.Person_Name LIKE @kw OR d.Card_No LIKE @kw)");
+                    parameters.Add(SqlSession.P("@kw", "%" + keyword.Trim() + "%"));
+                }
+                AppendDeptFilter(db, where, parameters, deptId, includeChildren);
                 var fromDate = CardRules.ParseDate(from);
                 if (fromDate != null)
                 {
@@ -767,25 +943,50 @@ VALUES
                 }
                 var filter = string.Join(" AND ", where);
 
-                var total = db.ScalarInt("SELECT COUNT(1) FROM dbo.ST_DeleteCard d LEFT JOIN dbo.ST_Person p ON p.Person_ID = d.Person_ID WHERE " + filter,
-                    parameters.ToArray());
-                parameters.Add(SqlSession.P("@offset", (page - 1) * pageSize));
-                parameters.Add(SqlSession.P("@size", pageSize));
+                var rows = db.Query<CardCloseRecordRow>(@"
+SELECT d.ID_KEY AS idKey, d.Person_ID AS personId, p.Person_No AS personNo, p.Person_Name AS personName,
+       dep.Dept_Name AS deptName,
+       d.Card_No AS cardNo, d.New_Date AS newDate, d.Del_Date AS delDate,
+       d.Back_Fund AS backFund, d.Fact_Fund AS factFund, d.Back_SmallFund AS backSmallFund,
+       d.Back_Foregift AS backForegift, d.Card_Charge AS cardCharge,
+       d.User_No AS userNo, d.New_User_No AS newUserNo, d.Remark AS remark
+  FROM dbo.ST_DeleteCard d
+  LEFT JOIN dbo.ST_Person p ON p.Person_ID = d.Person_ID
+  LEFT JOIN dbo.ST_Department dep ON dep.Dept_ID = p.Dept_ID
+ WHERE " + filter + @"
+ ORDER BY d.Del_Date DESC, d.ID_KEY DESC", parameters.ToArray());
+                if (rows.Count > limit) return BsApi.BadRequest("导出上限 " + limit + " 行，请缩小查询范围");
 
-                var items = db.Query<CardCloseRecordRow>(@"
-SELECT * FROM (
-    SELECT d.ID_KEY AS idKey, d.Person_ID AS personId, p.Person_No AS personNo, p.Person_Name AS personName,
-           d.Card_No AS cardNo, d.New_Date AS newDate, d.Del_Date AS delDate,
-           d.Back_Fund AS backFund, d.Fact_Fund AS factFund, d.Back_SmallFund AS backSmallFund,
-           d.Back_Foregift AS backForegift, d.Card_Charge AS cardCharge,
-           d.User_No AS userNo, d.New_User_No AS newUserNo, d.Remark AS remark,
-           ROW_NUMBER() OVER (ORDER BY d.Del_Date DESC, d.ID_KEY DESC) AS RowNum
-      FROM dbo.ST_DeleteCard d
-      LEFT JOIN dbo.ST_Person p ON p.Person_ID = d.Person_ID
-     WHERE " + filter + @"
-) t WHERE t.RowNum > @offset AND t.RowNum <= @offset + @size ORDER BY t.RowNum", parameters.ToArray());
+                var table = new List<string[]>();
+                table.Add(new[]
+                {
+                    "销卡时间", "人员编号", "姓名", "部门", "卡号", "开户时间", "押金退还", "小账户退还",
+                    "卡费", "实退金额", "操作员", "复核人", "备注",
+                });
+                foreach (var row in rows)
+                {
+                    table.Add(new[]
+                    {
+                        row.delDate == null ? string.Empty : row.delDate.Value.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
+                        row.personNo ?? string.Empty,
+                        row.personName ?? string.Empty,
+                        row.deptName ?? string.Empty,
+                        row.cardNo ?? string.Empty,
+                        row.newDate == null ? string.Empty : row.newDate.Value.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
+                        (row.backForegift ?? 0m).ToString("0.00", CultureInfo.InvariantCulture),
+                        (row.backSmallFund ?? 0m).ToString("0.00", CultureInfo.InvariantCulture),
+                        (row.cardCharge ?? 0m).ToString("0.00", CultureInfo.InvariantCulture),
+                        (row.factFund ?? 0m).ToString("0.00", CultureInfo.InvariantCulture),
+                        row.userNo ?? string.Empty,
+                        row.newUserNo ?? string.Empty,
+                        row.remark ?? string.Empty,
+                    });
+                }
 
-                return BsApi.Ok(new { total, items });
+                var bytes = CardXlsx.Build("销卡记录", table, null);
+                BsAudit.Log("card-account", "export-close", "card", null, null, new { total = rows.Count, keyword, from, to, deptId });
+                return ResponseMessage(FileContent(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "close-records_" + DateTime.Now.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + ".xlsx"));
             }
         }
 
@@ -799,12 +1000,14 @@ SELECT * FROM (
             {
                 var row = db.QuerySingle<CardCloseRecordRow>(@"
 SELECT d.ID_KEY AS idKey, d.Person_ID AS personId, p.Person_No AS personNo, p.Person_Name AS personName,
+       dep.Dept_Name AS deptName,
        d.Card_No AS cardNo, d.New_Date AS newDate, d.Del_Date AS delDate,
        d.Back_Fund AS backFund, d.Fact_Fund AS factFund, d.Back_SmallFund AS backSmallFund,
        d.Back_Foregift AS backForegift, d.Card_Charge AS cardCharge,
        d.User_No AS userNo, d.New_User_No AS newUserNo, d.Remark AS remark
   FROM dbo.ST_DeleteCard d
   LEFT JOIN dbo.ST_Person p ON p.Person_ID = d.Person_ID
+  LEFT JOIN dbo.ST_Department dep ON dep.Dept_ID = p.Dept_ID
  WHERE d.ID_KEY = @id", SqlSession.P("@id", id));
                 if (row == null) return BsApi.NotFound("销卡记录不存在");
                 return BsApi.Ok(row);
@@ -812,6 +1015,30 @@ SELECT d.ID_KEY AS idKey, d.Person_ID AS personId, p.Person_No AS personNo, p.Pe
         }
 
         /* ---------------- 内部方法 ---------------- */
+
+        /// <summary>
+        /// 部门过滤：deptId 为空时不加条件；includeChildren 时用 Dept_No 前缀匹配下级部门。
+        /// 依赖调用方在 SQL 中以 dep 为别名关联 ST_Department。
+        /// </summary>
+        private static bool AppendDeptFilter(SqlSession db, List<string> where, List<SqlParameter> parameters,
+            int? deptId, bool includeChildren)
+        {
+            if (deptId == null) return false;
+            var deptNo = (db.Scalar("SELECT Dept_No FROM dbo.ST_Department WHERE Dept_ID = @id",
+                SqlSession.P("@id", deptId.Value)) as string) ?? string.Empty;
+            if (includeChildren && deptNo.Length > 0)
+            {
+                where.Add("(p.Dept_ID = @deptId OR dep.Dept_No LIKE @deptLike)");
+                parameters.Add(SqlSession.P("@deptId", deptId.Value));
+                parameters.Add(SqlSession.P("@deptLike", deptNo + "%"));
+            }
+            else
+            {
+                where.Add("p.Dept_ID = @deptId");
+                parameters.Add(SqlSession.P("@deptId", deptId.Value));
+            }
+            return true;
+        }
 
         private static string ClientIp()
         {
@@ -876,6 +1103,19 @@ SELECT d.ID_KEY AS idKey, d.Person_ID AS personId, p.Person_No AS personNo, p.Pe
                           VALUES (@id, 0, 0, 0, 0, 0, 0, 0, 0, 0, @adjust, 0, 0, 0, 'FOR-DELETE-BALANCE')",
                     SqlSession.P("@id", personId), SqlSession.P("@adjust", adjust));
             }
+        }
+
+        private static HttpResponseMessage FileContent(byte[] bytes, string contentType, string fileName)
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
+
+            // 中文文件名走 RFC 5987：ASCII 兜底 + filename*，避免头部校验抛异常
+            var safeName = string.IsNullOrWhiteSpace(fileName) ? "export" : fileName;
+            var ascii = new string(safeName.Select(c => c <= 127 ? c : '_').ToArray());
+            var header = "attachment; filename=\"" + ascii + "\"; filename*=UTF-8''" + Uri.EscapeDataString(safeName);
+            response.Content.Headers.TryAddWithoutValidation("Content-Disposition", header);
+            return response;
         }
     }
 
@@ -952,6 +1192,7 @@ SELECT d.ID_KEY AS idKey, d.Person_ID AS personId, p.Person_No AS personNo, p.Pe
         public int personId { get; set; }
         public string personNo { get; set; }
         public string personName { get; set; }
+        public string deptName { get; set; }
         public string cardNo { get; set; }
         public DateTime? newDate { get; set; }
         public DateTime? delDate { get; set; }

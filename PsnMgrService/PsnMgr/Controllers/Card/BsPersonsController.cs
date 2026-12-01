@@ -55,7 +55,12 @@ SELECT p.Person_ID              AS personId,
        ct.Type_Name             AS cardTypeName,
        c.Card_State             AS cardState,
        c.Card_Balance           AS cardBalance,
-       ISNULL(ext.BS_Face_Status, 0) AS faceStatus
+       ISNULL(ext.BS_Face_Status, 0) AS faceStatus,
+       ISNULL(STUFF((SELECT ',' + r.System_No
+                       FROM dbo.ST_SubSysRight r
+                      WHERE r.Person_ID = p.Person_ID
+                      ORDER BY r.System_No
+                        FOR XML PATH('')), 1, 1, ''), '') AS systems
   FROM dbo.ST_Person p
   LEFT JOIN dbo.ST_Department d  ON d.Dept_ID = p.Dept_ID
   LEFT JOIN dbo.ST_PersonPhoto ph ON ph.Person_ID = p.Person_ID

@@ -78,6 +78,49 @@ SELECT RTRIM(t.Type_No)     AS typeNo,
             }
         }
 
+        /// <summary>
+        /// GET api/card/account-types/usage-options：使用范围候选数据。
+        /// 终端机取 ST_MOC 中 System_No 为 LH / SF 的记录；餐别取 SF_Repast；
+        /// 卡类型取 ST_CardInfo.Card_Type，用于决定“只能用补贴”是否可编辑。
+        /// </summary>
+        [HttpGet]
+        [Route("usage-options")]
+        [BsRequire("card:accountType:view")]
+        public IHttpActionResult UsageOptions()
+        {
+            using (var db = SqlAccess.Open())
+            {
+                var cardInfo = db.QuerySingle<CardInfoTypeRow>(
+                    "SELECT TOP 1 RTRIM(Card_Type) AS cardType FROM dbo.ST_CardInfo");
+                var cardType = cardInfo == null ? string.Empty : (cardInfo.cardType ?? string.Empty);
+
+                var machines = db.Query<MachineOptionRow>(@"
+SELECT RTRIM(MOC_No) AS mocNo, MOC_Name AS mocName, RTRIM(System_No) AS systemNo
+  FROM dbo.ST_MOC
+ WHERE RTRIM(System_No) IN ('LH', 'SF')
+ ORDER BY System_No, MOC_No");
+
+                // SF_Repast 由消费子系统创建；未部署消费子系统时返回空列表，不影响卡类维护
+                var hasRepast = db.ScalarInt(
+                    "SELECT COUNT(1) FROM sys.objects WHERE object_id = OBJECT_ID('dbo.SF_Repast') AND type = 'U'") > 0;
+                var repasts = hasRepast
+                    ? db.Query<RepastOptionRow>(@"
+SELECT RTRIM(Repast_No) AS repastNo, Repast_Name AS repastName,
+       RTRIM(Bgn_Time) AS bgnTime, RTRIM(End_Time) AS endTime
+  FROM dbo.SF_Repast
+ ORDER BY Repast_No")
+                    : new List<RepastOptionRow>();
+
+                return BsApi.Ok(new
+                {
+                    cardType = cardType,
+                    isIcCard = cardType.IndexOf("IC", StringComparison.OrdinalIgnoreCase) >= 0,
+                    machines = machines,
+                    repasts = repasts
+                });
+            }
+        }
+
         /// <summary>POST api/card/account-types：新增卡类。押金、卡费与小账户上限属于全局卡务参数，不在此写入。</summary>
         [HttpPost]
         [Route("")]
@@ -379,5 +422,28 @@ SELECT RTRIM(Type_No) AS typeNo FROM dbo.ST_CardType
     public class CardTypeStatusRequest
     {
         public bool Disabled { get; set; }
+    }
+
+    /// <summary>使用范围候选：当前全局卡类型。</summary>
+    public class CardInfoTypeRow
+    {
+        public string cardType { get; set; }
+    }
+
+    /// <summary>使用范围候选：LH / SF 终端机。</summary>
+    public class MachineOptionRow
+    {
+        public string mocNo { get; set; }
+        public string mocName { get; set; }
+        public string systemNo { get; set; }
+    }
+
+    /// <summary>使用范围候选：餐别。</summary>
+    public class RepastOptionRow
+    {
+        public string repastNo { get; set; }
+        public string repastName { get; set; }
+        public string bgnTime { get; set; }
+        public string endTime { get; set; }
     }
 }

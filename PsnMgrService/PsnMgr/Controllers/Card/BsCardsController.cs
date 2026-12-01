@@ -18,44 +18,74 @@ namespace PsnMgr.Controllers.Card
     [RoutePrefix("api/card/cards")]
     public class BsCardsController : ApiController
     {
-        private const string CardSelect = @"
-SELECT c.Person_ID          AS personId,
-       p.Person_No          AS personNo,
-       p.Person_Name        AS personName,
-       p.Dept_ID            AS deptId,
-       d.Dept_No            AS deptNo,
-       d.Dept_Name          AS deptName,
-       p.Card_No            AS cardNo,
-       p.Card_SN            AS cardSn,
-       p.mobile             AS mobile,
-       RTRIM(c.Type_No)     AS typeNo,
-       ct.Type_Name         AS typeName,
-       c.Card_State         AS cardState,
-       c.Card_Balance       AS balance,
-       c.Card_SmallBalance  AS smallBalance,
-       c.IC_Balance         AS icBalance,
-       c.Card_Foregift      AS foregift,
-       c.Card_Charge        AS charge,
-       c.Card_NewDate       AS newDate,
-       c.Card_ValidDate     AS validDate,
-       c.User_No            AS cardUserNo,
-       c.Update_Time        AS updateTime,
-       ext.Lock_Reason_Code AS lockReasonCode,
-       ext.Lock_Reason_Text AS lockReasonText,
-       ext.Lock_Time        AS lockTime,
-       ext.Last_Op_Type     AS lastOpType,
-       ext.Last_Op_Time     AS lastOpTime,
-       ext.Last_Op_User     AS lastOpUser,
-       (SELECT MAX(l.Lock_Date) FROM dbo.ST_LockCard l WHERE l.Person_ID = c.Person_ID) AS lastLockTime,
-       (SELECT MAX(u.UnLock_Date) FROM dbo.ST_UnLockCard u WHERE u.Person_ID = c.Person_ID) AS lastUnlockTime,
-       (SELECT COUNT(1) FROM dbo.ST_AlterCard a WHERE a.Person_ID = c.Person_ID) AS alterCount
-  FROM dbo.ST_Card c
-  INNER JOIN dbo.ST_Person p ON p.Person_ID = c.Person_ID
-  LEFT  JOIN dbo.ST_Department d ON d.Dept_ID = p.Dept_ID
-  LEFT  JOIN dbo.ST_CardType ct ON RTRIM(ct.Type_No) = RTRIM(c.Type_No)
-  LEFT  JOIN dbo.BS_CardExt ext ON ext.Person_ID = c.Person_ID";
+        /// <summary>
+        /// 卡片查询基础 FROM。以人员为主表左连 ST_Card：
+        /// 销户后 ST_Card 行被删除，人员仍在 ST_Person，因此只有左连才能同时查到在册与注销人员。
+        /// 卡号取值优先级：人员当前卡号 → 最近一次销卡记录里的卡号。
+        /// </summary>
+        private const string CardFrom = @"
+  FROM dbo.ST_Person p
+  LEFT JOIN dbo.ST_Card c ON c.Person_ID = p.Person_ID
+  LEFT JOIN dbo.ST_Department d ON d.Dept_ID = p.Dept_ID
+  LEFT JOIN dbo.ST_CardType ct ON RTRIM(ct.Type_No) = RTRIM(c.Type_No)
+  LEFT JOIN dbo.BS_CardExt ext ON ext.Person_ID = p.Person_ID
+  OUTER APPLY (SELECT TOP 1 dc.Card_No, dc.Del_Date FROM dbo.ST_DeleteCard dc
+                WHERE dc.Person_ID = p.Person_ID ORDER BY dc.Del_Date DESC, dc.ID_KEY DESC) delc";
 
-        /// <summary>GET api/card/cards：卡片列表，冻结与换卡页面共用。</summary>
+        private const string CardSelect = @"
+SELECT p.Person_ID           AS personId,
+       p.Person_No           AS personNo,
+       p.Person_Name         AS personName,
+       p.Dept_ID             AS deptId,
+       d.Dept_No             AS deptNo,
+       d.Dept_Name           AS deptName,
+       COALESCE(NULLIF(RTRIM(p.Card_No), ''), delc.Card_No) AS cardNo,
+       p.Card_SN             AS cardSn,
+       p.mobile              AS mobile,
+       RTRIM(c.Type_No)      AS typeNo,
+       ct.Type_Name          AS typeName,
+       c.Card_State          AS cardState,
+       c.Card_Balance        AS balance,
+       c.Card_SmallBalance   AS smallBalance,
+       c.IC_Balance          AS icBalance,
+       c.Card_Foregift       AS foregift,
+       c.Card_Charge         AS charge,
+       c.Card_NewDate        AS newDate,
+       c.Card_ValidDate      AS validDate,
+       c.User_No             AS cardUserNo,
+       c.Update_Time         AS updateTime,
+       ext.Lock_Reason_Code  AS lockReasonCode,
+       ext.Lock_Reason_Text  AS lockReasonText,
+       ext.Lock_Time         AS lockTime,
+       ext.Last_Op_Type      AS lastOpType,
+       ext.Last_Op_Time      AS lastOpTime,
+       ext.Last_Op_User      AS lastOpUser,
+       (SELECT MAX(l.Lock_Date) FROM dbo.ST_LockCard l WHERE l.Person_ID = p.Person_ID) AS lastLockTime,
+       (SELECT MAX(u.UnLock_Date) FROM dbo.ST_UnLockCard u WHERE u.Person_ID = p.Person_ID) AS lastUnlockTime,
+       (SELECT COUNT(1) FROM dbo.ST_AlterCard a WHERE a.Person_ID = p.Person_ID) AS alterCount,
+       p.Is_Del              AS personIsDel,
+       CAST(CASE WHEN c.Person_ID IS NULL AND delc.Del_Date IS NOT NULL THEN 1 ELSE 0 END AS bit) AS closed,
+       delc.Del_Date         AS closeDate
+" + CardFrom;
+
+        /// <summary>
+        /// 人员范围口径：唯一依据 ST_Person.Is_Del —— 0 为在册、1 为注销，不看是否有卡、是否有卡务历史。
+        /// active（默认）= 在册人员；deleted = 已注销人员；all = 全部人员。
+        /// </summary>
+        private static string ScopeFilter(string personScope)
+        {
+            switch ((personScope ?? "active").Trim().ToLowerInvariant())
+            {
+                case "deleted":
+                    return "ISNULL(p.Is_Del, 0) = 1";
+                case "all":
+                    return "1 = 1";
+                default:
+                    return "ISNULL(p.Is_Del, 0) = 0";
+            }
+        }
+
+        /// <summary>GET api/card/cards：卡片列表，冻结与换卡页面共用。personScope 只按 ST_Person.Is_Del 区分在册（0）与注销（1）。</summary>
         [HttpGet]
         [Route("")]
         [BsRequire("card:freeze:view")]
@@ -65,6 +95,7 @@ SELECT c.Person_ID          AS personId,
             string typeNo = null,
             int? deptId = null,
             bool includeChildren = true,
+            string personScope = null,
             string from = null,
             string to = null,
             int page = 1,
@@ -78,13 +109,12 @@ SELECT c.Person_ID          AS personId,
             {
                 var parameters = new List<SqlParameter>();
                 var where = new List<string>();
-                where.Add("ISNULL(p.Is_Del, 0) = 0");
+                where.Add(ScopeFilter(personScope));
 
                 AppendCardFilter(db, where, parameters, keyword, cardState, typeNo, deptId, includeChildren, from, to);
                 var filter = string.Join(" AND ", where);
 
-                var total = db.ScalarInt("SELECT COUNT(1) FROM dbo.ST_Card c INNER JOIN dbo.ST_Person p ON p.Person_ID = c.Person_ID " +
-                                         "LEFT JOIN dbo.ST_Department d ON d.Dept_ID = p.Dept_ID WHERE " + filter, parameters.ToArray());
+                var total = db.ScalarInt("SELECT COUNT(1) " + CardFrom + " WHERE " + filter, parameters.ToArray());
                 parameters.Add(SqlSession.P("@offset", (page - 1) * pageSize));
                 parameters.Add(SqlSession.P("@size", pageSize));
 
@@ -96,23 +126,25 @@ SELECT * FROM (
 
                 foreach (var item in items)
                 {
-                    item.cardStateText = CardState.Text(item.cardState);
-                    item.allowedActions = CardState.AllowedActions(item.cardState);
+                    // 已销卡人员没有 ST_Card 行，状态显示「已销户」，且不给出任何可办理动作
+                    item.cardStateText = item.closed ? "已销户" : (item.cardState == null ? "未开户" : CardState.Text(item.cardState));
+                    item.allowedActions = item.closed || item.cardState == null ? new string[0] : CardState.AllowedActions(item.cardState);
                 }
                 return BsApi.Ok(new { total = total, items = items });
             }
         }
 
-        /// <summary>GET api/card/cards/loss-list：挂失清单，默认只查状态 1。</summary>
+        /// <summary>GET api/card/cards/loss-list：挂失解挂清单。默认返回全部卡状态（正常卡可直接挂失、挂失卡可解挂），可用 cardState 收窄。</summary>
         [HttpGet]
         [Route("loss-list")]
         [BsRequire("card:cardLoss:view")]
         public IHttpActionResult LossList(
             string keyword = null,
-            bool allStates = false,
+            int? cardState = null,
             string typeNo = null,
             int? deptId = null,
             bool includeChildren = true,
+            string personScope = null,
             string from = null,
             string to = null,
             int page = 1,
@@ -126,14 +158,12 @@ SELECT * FROM (
             {
                 var parameters = new List<SqlParameter>();
                 var where = new List<string>();
-                where.Add("ISNULL(p.Is_Del, 0) = 0");
-                if (!allStates) where.Add("ISNULL(c.Card_State, 0) = 1");
-
-                AppendCardFilter(db, where, parameters, keyword, null, typeNo, deptId, includeChildren, from, to);
+                where.Add(ScopeFilter(personScope));
+                // 挂失解挂是同一页：正常卡要能查到才能挂失，挂失卡要能查到才能解挂，因此不再默认只看状态 1
+                AppendCardFilter(db, where, parameters, keyword, cardState, typeNo, deptId, includeChildren, from, to);
                 var filter = string.Join(" AND ", where);
 
-                var total = db.ScalarInt("SELECT COUNT(1) FROM dbo.ST_Card c INNER JOIN dbo.ST_Person p ON p.Person_ID = c.Person_ID " +
-                                         "LEFT JOIN dbo.ST_Department d ON d.Dept_ID = p.Dept_ID WHERE " + filter, parameters.ToArray());
+                var total = db.ScalarInt("SELECT COUNT(1) " + CardFrom + " WHERE " + filter, parameters.ToArray());
                 parameters.Add(SqlSession.P("@offset", (page - 1) * pageSize));
                 parameters.Add(SqlSession.P("@size", pageSize));
 
@@ -146,8 +176,8 @@ SELECT * FROM (
                 var remindDays = CardBiz.ConfigInt(db, "Card.Loss.RemindDays", 30);
                 foreach (var item in items)
                 {
-                    item.cardStateText = CardState.Text(item.cardState);
-                    item.allowedActions = CardState.AllowedActions(item.cardState);
+                    item.cardStateText = item.closed ? "已销户" : (item.cardState == null ? "未开户" : CardState.Text(item.cardState));
+                    item.allowedActions = item.closed || item.cardState == null ? new string[0] : CardState.AllowedActions(item.cardState);
                     if (item.lastLockTime != null)
                     {
                         item.lostDays = (int)Math.Floor((DateTime.Now - item.lastLockTime.Value).TotalDays);
@@ -536,7 +566,9 @@ SELECT ID_KEY AS idKey, UnLock_Date AS actionTime, User_No AS userNo, Remark AS 
                 if (snapshot == null) return BsApi.Fail(HttpStatusCode.NotFound, "40914", "该人员尚未开户");
 
                 var state = snapshot.cardState ?? 0;
-                var isIcCard = (snapshot.typeNo ?? string.Empty).ToUpperInvariant().Contains("IC");
+                // IC 判定以「账户信息设置」登记的卡类型为准（ST_CardInfo.Card_Type 含 IC）；
+                // 卡类编号 Type_No 是 '1'、'2' 这类序号，不含 IC，不能用它判断
+                var isIcCard = CardBiz.IsIcCardType(CardBiz.CardInfoCardType(db));
                 return BsApi.Ok(new
                 {
                     personId = personId,
@@ -671,7 +703,10 @@ SELECT ID_KEY AS idKey, UnLock_Date AS actionTime, User_No AS userNo, Remark AS 
 
                 var encryptedCardNo = CardCrypto.EncryptCardNo(newCardNo);
                 var newPwd = string.IsNullOrWhiteSpace(request.NewPassword) ? null : CardCrypto.EncryptPassword(request.NewPassword);
-                var isIcCard = (snapshot.typeNo ?? string.Empty).ToUpperInvariant().Contains("IC");
+                // IC 判定以「账户信息设置」登记的卡类型为准，与开户保持一致
+                var isIcCard = CardBiz.IsIcCardType(CardBiz.CardInfoCardType(db));
+                if (newCardSn.Length > 0 && !isIcCard)
+                    return BsApi.Fail(HttpStatusCode.BadRequest, "40014", "账户信息登记的卡类型不是 IC 卡，不启用卡序列号");
                 var remarkText = (request.Remark ?? string.Empty).Trim();
                 if (remarkText.Length == 0) remarkText = changeType == "REPLACE" ? "补卡" : "换卡";
                 var remark = CardBiz.Cut(remarkText, 200);
@@ -775,7 +810,7 @@ VALUES (@id, GETDATE(), @oldCardNo, @newCardNo, @fee, 0, @user, @remark)",
             }
         }
 
-        /// <summary>GET api/card/alter-records：换卡记录查询。</summary>
+        /// <summary>GET api/card/alter-records：换卡记录查询，支持部门与人员范围过滤（含已注销人员）。</summary>
         [HttpGet]
         [Route("~/api/card/alter-records")]
         [BsRequire("card:cardChange:view")]
@@ -783,6 +818,9 @@ VALUES (@id, GETDATE(), @oldCardNo, @newCardNo, @fee, 0, @user, @remark)",
             string keyword = null,
             string from = null,
             string to = null,
+            int? deptId = null,
+            bool includeChildren = true,
+            string personScope = null,
             int page = 1,
             int pageSize = 20)
         {
@@ -800,6 +838,26 @@ VALUES (@id, GETDATE(), @oldCardNo, @newCardNo, @fee, 0, @user, @remark)",
                     where.Add("(p.Person_No LIKE @kw OR p.Person_Name LIKE @kw OR a.Card_No LIKE @kw OR a.NewCard_No LIKE @kw)");
                     parameters.Add(SqlSession.P("@kw", "%" + keyword.Trim() + "%"));
                 }
+                // 记录表不删行，注销人员的换卡记录天然可查；默认只看在册，选「已注销」时反选
+                var scopeValue = (personScope ?? "active").Trim().ToLowerInvariant();
+                if (scopeValue == "active") where.Add("ISNULL(p.Is_Del, 0) = 0");
+                else if (scopeValue == "deleted") where.Add("ISNULL(p.Is_Del, 0) = 1");
+                if (deptId != null)
+                {
+                    if (includeChildren)
+                    {
+                        var deptNo = db.Scalar("SELECT Dept_No FROM dbo.ST_Department WHERE Dept_ID = @id",
+                            SqlSession.P("@id", deptId.Value)) as string ?? string.Empty;
+                        where.Add("(p.Dept_ID = @deptId OR dep.Dept_No LIKE @deptLike)");
+                        parameters.Add(SqlSession.P("@deptId", deptId.Value));
+                        parameters.Add(SqlSession.P("@deptLike", deptNo + "%"));
+                    }
+                    else
+                    {
+                        where.Add("p.Dept_ID = @deptId");
+                        parameters.Add(SqlSession.P("@deptId", deptId.Value));
+                    }
+                }
                 var fromDate = CardRules.ParseDate(from);
                 if (fromDate != null)
                 {
@@ -814,7 +872,9 @@ VALUES (@id, GETDATE(), @oldCardNo, @newCardNo, @fee, 0, @user, @remark)",
                 }
                 var filter = string.Join(" AND ", where);
 
-                var total = db.ScalarInt("SELECT COUNT(1) FROM dbo.ST_AlterCard a LEFT JOIN dbo.ST_Person p ON p.Person_ID = a.Person_ID WHERE " + filter,
+                var total = db.ScalarInt("SELECT COUNT(1) FROM dbo.ST_AlterCard a " +
+                                         "LEFT JOIN dbo.ST_Person p ON p.Person_ID = a.Person_ID " +
+                                         "LEFT JOIN dbo.ST_Department dep ON dep.Dept_ID = p.Dept_ID WHERE " + filter,
                     parameters.ToArray());
                 parameters.Add(SqlSession.P("@offset", (page - 1) * pageSize));
                 parameters.Add(SqlSession.P("@size", pageSize));
@@ -822,11 +882,13 @@ VALUES (@id, GETDATE(), @oldCardNo, @newCardNo, @fee, 0, @user, @remark)",
                 var items = db.Query<CardAlterRow>(@"
 SELECT * FROM (
     SELECT a.ID_KEY AS idKey, a.Person_ID AS personId, p.Person_No AS personNo, p.Person_Name AS personName,
+           p.Dept_ID AS deptId, dep.Dept_No AS deptNo, dep.Dept_Name AS deptName, p.Is_Del AS personIsDel,
            a.Alter_Date AS alterDate, a.Card_No AS cardNo, a.NewCard_No AS newCardNo,
            a.Alter_Fee AS alterFee, a.Alter_Type AS alterType, a.User_No AS userNo, a.Remark AS remark,
            ROW_NUMBER() OVER (ORDER BY a.Alter_Date DESC, a.ID_KEY DESC) AS RowNum
       FROM dbo.ST_AlterCard a
       LEFT JOIN dbo.ST_Person p ON p.Person_ID = a.Person_ID
+      LEFT JOIN dbo.ST_Department dep ON dep.Dept_ID = p.Dept_ID
      WHERE " + filter + @"
 ) t WHERE t.RowNum > @offset AND t.RowNum <= @offset + @size ORDER BY t.RowNum", parameters.ToArray());
 
@@ -1091,12 +1153,14 @@ SELECT ID_KEY AS idKey, Person_ID AS personId, Card_No AS cardNo, Op_Type AS opT
         {
             if (!string.IsNullOrWhiteSpace(keyword))
             {
-                where.Add("(p.Person_No LIKE @kw OR p.Person_Name LIKE @kw OR p.Card_No LIKE @kw OR p.id_number LIKE @kw)");
+                // delc.Card_No：销户后人员卡号已清空，只能靠销卡记录里的卡号参与检索
+                where.Add("(p.Person_No LIKE @kw OR p.Person_Name LIKE @kw OR p.Card_No LIKE @kw OR p.id_number LIKE @kw OR delc.Card_No LIKE @kw)");
                 parameters.Add(SqlSession.P("@kw", "%" + keyword.Trim() + "%"));
             }
             if (cardState != null)
             {
-                where.Add("ISNULL(c.Card_State, 0) = @state");
+                // 指定状态即意味着「有卡」：不能靠 ISNULL 把未开户人员算成状态 0
+                where.Add("c.Person_ID IS NOT NULL AND ISNULL(c.Card_State, 0) = @state");
                 parameters.Add(SqlSession.P("@state", cardState.Value));
             }
             if (!string.IsNullOrWhiteSpace(typeNo))
@@ -1240,6 +1304,12 @@ SELECT ID_KEY AS idKey, Person_ID AS personId, Card_No AS cardNo, Op_Type AS opT
         public int lostDays { get; set; }
         public bool longTerm { get; set; }
         public string lostChannel { get; set; }
+        /// <summary>人员是否已注销（ST_Person.Is_Del）</summary>
+        public bool? personIsDel { get; set; }
+        /// <summary>是否已销户（无 ST_Card 行且 ST_DeleteCard 有记录）</summary>
+        public bool closed { get; set; }
+        /// <summary>最近一次销户时间，来自 ST_DeleteCard</summary>
+        public DateTime? closeDate { get; set; }
     }
 
     public class CardLockRow
@@ -1256,6 +1326,10 @@ SELECT ID_KEY AS idKey, Person_ID AS personId, Card_No AS cardNo, Op_Type AS opT
         public int personId { get; set; }
         public string personNo { get; set; }
         public string personName { get; set; }
+        public int? deptId { get; set; }
+        public string deptNo { get; set; }
+        public string deptName { get; set; }
+        public bool? personIsDel { get; set; }
         public DateTime? alterDate { get; set; }
         public string cardNo { get; set; }
         public string newCardNo { get; set; }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.Entity;
 using System.Linq;
@@ -16,7 +16,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/cashier-auths</summary>
         [HttpGet]
         [Route("")]
-        [BsRequire("system:cashierAuth:view")]
+        [BsRequire("card:cashierAuth:view", "system:cashierAuth:view")]
         public async Task<IHttpActionResult> List(
             string keyword = null,
             bool onlyCashier = false,
@@ -78,7 +78,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/cashier-auths/devices：可选出纳机清单。</summary>
         [HttpGet]
         [Route("devices")]
-        [BsRequire("system:cashierAuth:view")]
+        [BsRequire("card:cashierAuth:view", "system:cashierAuth:view")]
         public async Task<IHttpActionResult> Devices()
         {
             using (var db = new PsnMgrEntities())
@@ -103,7 +103,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/cashier-auths/{userNo}</summary>
         [HttpGet]
         [Route("{userNo}")]
-        [BsRequire("system:cashierAuth:view")]
+        [BsRequire("card:cashierAuth:view", "system:cashierAuth:view")]
         public async Task<IHttpActionResult> Get(string userNo)
         {
             using (var db = new PsnMgrEntities())
@@ -137,7 +137,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>PUT api/system/cashier-auths/{userNo}：覆盖式保存，BS 不执行物理写卡。</summary>
         [HttpPut]
         [Route("{userNo}")]
-        [BsRequire("system:cashierAuth:assign")]
+        [BsRequire("card:cashierAuth:assign", "system:cashierAuth:assign")]
         public async Task<IHttpActionResult> Save(string userNo, CashierAuthSaveRequest request)
         {
             if (request == null) return BsApi.BadRequest("缺少出纳授权数据");
