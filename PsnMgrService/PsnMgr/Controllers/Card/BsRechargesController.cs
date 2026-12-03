@@ -163,7 +163,9 @@ VALUES (@personId, GETDATE(), @amount, @userNo, @before, 0, @remark)",
                     flowId = inserted == null ? 0 : Convert.ToInt64(inserted, CultureInfo.InvariantCulture);
 
                     // 2 主账户增加净额；IC 余额同步为「充值前余额 + 净额」（CS 用绝对值覆盖）
-                    var affected = db.Exec(@"
+                    // 判断走「事务内回读余额」：ST_Card 上有触发器，SQL Server 禁止带触发器的表用
+                    // 不带 INTO 的 OUTPUT，而 ExecuteNonQuery 的返回值会被触发器叠加成 2 或 -1
+                    db.Exec(@"
 UPDATE dbo.ST_Card
    SET Card_Balance = ISNULL(Card_Balance, 0) + @net,
        IC_Balance   = @before + @net,
@@ -172,10 +174,11 @@ UPDATE dbo.ST_Card
                         SqlSession.P("@net", net),
                         SqlSession.P("@before", before),
                         SqlSession.P("@personId", request.PersonId));
-                    if (affected != 1)
+                    if (!FundBiz.BalanceApplied(db, request.PersonId, before + net))
                     {
+                        var reason = CardState.Diagnose(db, request.PersonId);
                         db.Rollback();
-                        return BsApi.Fail(HttpStatusCode.Conflict, "40922", "卡状态已变化（可能已挂失或冻结），充值未执行");
+                        return BsApi.Fail(HttpStatusCode.Conflict, "40922", "充值未执行：" + reason);
                     }
 
                     // 3 按卡类规则清补贴：只使用补贴的卡类不清
@@ -299,7 +302,10 @@ VALUES (@personId, GETDATE(), @small, @userNo, @before, @remark)",
 
                 parameters.Add(SqlSession.P("@offset", (page - 1) * pageSize));
                 parameters.Add(SqlSession.P("@size", pageSize));
+                // 分页用 ROW_NUMBER 而不是 OFFSET/FETCH：本项目库是 SQL Server 2008 R2，
+                // OFFSET…FETCH 是 2012 才引入的语法，在 2008 上直接报「'OFFSET' 附近有语法错误」→ 接口 500
                 var items = db.Query<FundRecordRow>(@"
+SELECT * FROM (
 SELECT s.ID_KEY        AS idKey,
        s.Person_ID     AS personId,
        p.Person_No     AS personNo,
@@ -310,14 +316,14 @@ SELECT s.ID_KEY        AS idKey,
        s.Supply_Date   AS opTime,
        s.User_No       AS userNo,
        s.Remark        AS remark,
-       fl.Voucher_No   AS voucherNo
+       fl.Voucher_No   AS voucherNo,
+       ROW_NUMBER() OVER (ORDER BY s.Supply_Date DESC, s.ID_KEY DESC) AS __rn
   FROM dbo.ST_SupplyFund s
   INNER JOIN dbo.ST_Person p ON p.Person_ID = s.Person_ID
   OUTER APPLY (SELECT TOP 1 Voucher_No FROM dbo.BS_FundLog
                 WHERE Op_Type = 'RECHARGE' AND Ext1 = CAST(s.ID_KEY AS VARCHAR(20))) fl
  WHERE " + filter + @"
- ORDER BY s.Supply_Date DESC, s.ID_KEY DESC
- OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", parameters.ToArray());
+) t WHERE t.__rn BETWEEN @offset + 1 AND @offset + @size", parameters.ToArray());
 
                 return BsApi.Ok(new { total, items });
             }

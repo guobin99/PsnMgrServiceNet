@@ -9,10 +9,12 @@ using System.Net.Http;
 using System.Threading.Tasks;
 using System.Web.Http;
 using System.Web.Http.Description;
+using PsnMgr.Bs;
 using PsnMgr.Models;
 
 namespace PsnMgr.Controllers
 {
+    [BsRequireModule("meal", "订餐管理")]
     public class DC_OrderDataController : ApiController
     {
         private PsnMgrEntities db = new PsnMgrEntities();

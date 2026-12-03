@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Web.Http;
+using PsnMgr.Bs;
 using PsnMgr.Models;
 
 namespace PsnMgr.Controllers
@@ -14,6 +15,7 @@ namespace PsnMgr.Controllers
     /// 关联 ST_Person（订餐人姓名/工号）、SF_Repast（餐别名）、XF_WareInfo（菜品名）。
     /// 查询逻辑与移动端 /api/m/canteen/myorders 保持一致，去掉了「仅本人」限制并增加筛选条件。
     /// </summary>
+    [BsRequireModule("meal", "订餐管理")]
     public class Admin_OrderController : ApiController
     {
         private PsnMgrEntities db = new PsnMgrEntities();

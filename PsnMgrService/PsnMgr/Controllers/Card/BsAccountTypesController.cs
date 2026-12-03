@@ -383,6 +383,11 @@ SELECT RTRIM(Type_No) AS typeNo FROM dbo.ST_CardType
         public int? smallDiscount { get; set; }
         public bool? isOnlySubsidy { get; set; }
         public bool? isDel { get; set; }
+        // 以下三项来自 ST_CardInfo 全局单记录（open-options 里 OUTER APPLY 取），
+        // 显式声明属性才能让 Dapper 映射出来；否则 SQL 里 SELECT 了也会被丢弃，前端拿不到值
+        public decimal? foregift { get; set; }
+        public decimal? charge { get; set; }
+        public decimal? smallAccountMax { get; set; }
         public string useMoc { get; set; }
         public string useRepast { get; set; }
         public string remark { get; set; }

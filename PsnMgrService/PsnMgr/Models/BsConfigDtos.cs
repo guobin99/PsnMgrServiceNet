@@ -356,6 +356,9 @@ namespace PsnMgr.Models
         public string addUser { get; set; }
         public string source { get; set; }
 
+        /// <summary>详情页附带的操作历史（BS_BlacklistLog）。列表接口不填。</summary>
+        public List<object> history { get; set; }
+
         public BlacklistItemDto()
         {
             source = "manual";
@@ -592,6 +595,32 @@ namespace PsnMgr.Models
         public bool? BackupDone { get; set; }
         public bool? CsExited { get; set; }
         public bool? Irreversible { get; set; }
+
+        /// <summary>预检快照号（BS_CleanPlan），执行时必须引用同一份预检。</summary>
+        public int? PlanId { get; set; }
+
+        /// <summary>确认短语，默认取配置 Clean.ConfirmText。</summary>
+        public string ConfirmText { get; set; }
+
+        /// <summary>用作前置条件的备份作业号，必须是成功的备份作业。</summary>
+        public int? BackupJobId { get; set; }
+
+        public string Note { get; set; }
+    }
+
+    public class CleanupPreviewRequest
+    {
+        public string CutoffDate { get; set; }
+    }
+
+    public class SettleBackfillRequest
+    {
+        public string SettleDate { get; set; }
+        public int? PersonCount { get; set; }
+        public decimal? SupplyTotal { get; set; }
+        public decimal? ConsumeTotal { get; set; }
+        public string Operator { get; set; }
+        public string Note { get; set; }
     }
 
     public class TransferRequest

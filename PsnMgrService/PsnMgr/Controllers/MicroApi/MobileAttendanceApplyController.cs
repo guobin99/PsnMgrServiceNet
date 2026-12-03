@@ -1,3 +1,4 @@
+using PsnMgr.Bs;
 using PsnMgr.Models;
 using System;
 using System.Collections.Generic;
@@ -16,6 +17,7 @@ namespace PsnMgr.Controllers.Api
     ///   3) 审批通过后的回写与重算在管理端 Admin_KQ_ApplyController 完成。
     /// </summary>
     [Authorize, RoutePrefix("api/m/attapply")]
+    [BsRequireModule("attendance", "考勤管理")]
     public class MobileAttendanceApplyController : ApiController
     {
         private PsnMgrEntities db = new PsnMgrEntities();

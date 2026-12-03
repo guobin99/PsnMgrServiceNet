@@ -117,7 +117,10 @@ namespace PsnMgr.Controllers
                     access_token = token,
                     expiresIn = (int)(expiryMinutes * 60),
                     mustChangePassword,
-                    user
+                    user,
+                    // 登录即下发模块清单，前端首屏无需再发一次请求；运行期刷新走 /api/system/modules/enabled
+                    modules = BsModules.Enabled(),
+                    moduleVersion = BsModules.GetVersion()
                 });
             }
         }
@@ -159,7 +162,14 @@ namespace PsnMgr.Controllers
                     permissions = BsPermission.GetPermissions(client.User_No)
                 };
 
-                return BsApi.Ok(new { user, menus = new string[0], version = BsPermission.GetVersion() });
+                return BsApi.Ok(new
+                {
+                    user,
+                    menus = new string[0],
+                    version = BsPermission.GetVersion(),
+                    modules = BsModules.Enabled(),
+                    moduleVersion = BsModules.GetVersion()
+                });
             }
         }
 

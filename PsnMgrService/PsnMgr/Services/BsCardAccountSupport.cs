@@ -34,6 +34,34 @@ namespace PsnMgr.Bs
             if (state == Frozen) return new[] { "unfreeze", "close" };
             return new string[0];
         }
+
+        /// <summary>
+        /// 资金类业务「带状态条件更新卡」失败时，把真实原因查出来。
+        ///
+        /// 原来这些接口一律报「卡状态已变化（可能已挂失或冻结）」，但实际可能只是：
+        /// 卡状态本来正常、更新却没匹配到行（并发写、或 ST_Card 上有触发器让受影响行数不可靠）。
+        /// 笼统的提示会让现场误以为卡被挂失了，白跑一趟。这里按库里的真实值给出结论。
+        /// </summary>
+        public static string Diagnose(SqlSession db, int personId)
+        {
+            var state = db.Scalar("SELECT c.Card_State FROM dbo.ST_Card c WHERE c.Person_ID = @id",
+                SqlSession.P("@id", personId));
+            if (state == null)
+            {
+                // 区分「没有卡记录」和「卡状态字段为空」：两者 Scalar 都返回 null
+                var exists = db.ScalarInt("SELECT COUNT(1) FROM dbo.ST_Card WHERE Person_ID = @id",
+                    SqlSession.P("@id", personId));
+                return exists == 0
+                    ? "该人员在卡表中没有记录（ST_Card 无数据），请重新开户"
+                    : "卡状态字段为空（Card_State IS NULL），请在卡务里把卡状态置为正常后重试";
+            }
+            var value = Convert.ToInt32(state, CultureInfo.InvariantCulture);
+            if (value == Normal)
+                return "卡状态为正常，但状态条件没有匹配到记录，可能刚被其它窗口或 CS 客户端改动，请刷新后重试";
+            if (value == Lost) return "卡已挂失，请先解挂后再办理";
+            if (value == Frozen) return "卡已冻结，请先解冻后再办理";
+            return "卡状态为 " + value + "（不是 0=正常），请核对卡务设置";
+        }
     }
 
     /// <summary>

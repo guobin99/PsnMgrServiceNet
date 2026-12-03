@@ -1,4 +1,5 @@
 using log4net;
+using PsnMgr.Bs;
 using PsnMgr.Models;
 using System;
 using System.Collections.Generic;
@@ -23,6 +24,7 @@ namespace PsnMgr.Controllers.Api
     /// 状态：pending → approved → checkedin → completed；超过 End_Date 未签到为 expired。
     /// </summary>
     [Authorize, RoutePrefix("api/m/visitor")]
+    [BsRequireModule("visitor", "访客管理")]
     public class MobileVisitorController : ApiController
     {
         private PsnMgrEntities db = new PsnMgrEntities();

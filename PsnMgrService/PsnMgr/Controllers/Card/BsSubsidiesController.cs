@@ -400,15 +400,17 @@ UPDATE dbo.BS_SubsidyBatch SET Status = 'REVERSED', Finish_Time = GETDATE(),
                 var total = db.ScalarInt("SELECT COUNT(1) FROM dbo.BS_SubsidyBatch WHERE " + filter, parameters.ToArray());
                 parameters.Add(SqlSession.P("@offset", (page - 1) * pageSize));
                 parameters.Add(SqlSession.P("@size", pageSize));
+                // 分页用 ROW_NUMBER（SQL Server 2008 R2 不支持 OFFSET/FETCH）
                 var items = db.Query<SubsidyBatchRow>(@"
+SELECT * FROM (
 SELECT Batch_No AS batchNo, Subsidy_Date AS subsidyDate, Amount AS amount, Data_Type AS dataType,
        Scope_Desc AS scopeDesc, Person_Count AS personCount, Total_Amount AS totalAmount,
        Success_Count AS successCount, Fail_Count AS failCount, Status AS status, Remark AS remark,
-       Create_User AS createUser, Create_Time AS createTime, Finish_Time AS finishTime
+       Create_User AS createUser, Create_Time AS createTime, Finish_Time AS finishTime,
+       ROW_NUMBER() OVER (ORDER BY Subsidy_Date DESC, Batch_No DESC) AS __rn
   FROM dbo.BS_SubsidyBatch
  WHERE " + filter + @"
- ORDER BY Subsidy_Date DESC, Batch_No DESC
- OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", parameters.ToArray());
+) t WHERE t.__rn BETWEEN @offset + 1 AND @offset + @size", parameters.ToArray());
 
                 return BsApi.Ok(new { total, items });
             }

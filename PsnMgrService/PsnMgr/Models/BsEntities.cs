@@ -178,6 +178,40 @@ namespace PsnMgr.Models
         public string Session_ID { get; set; }
     }
 
+    /// <summary>
+    /// BS 业务模块开关。只新增表，不对 CS 的 ST_SubSystem / ST_SubSysRight 做任何修改；
+    /// Enabled 控制整个业务域是否在 BS 端显示并是否允许调用其接口。
+    /// </summary>
+    [Table("BS_Module")]
+    public class BS_Module
+    {
+        [Key]
+        [DatabaseGenerated(DatabaseGeneratedOption.None)]
+        [StringLength(32)]
+        public string Module_Key { get; set; }
+
+        [Required]
+        [StringLength(50)]
+        public string Module_Name { get; set; }
+
+        [StringLength(10)]
+        public string Cs_System_No { get; set; }
+
+        public bool Enabled { get; set; }
+
+        public bool Is_Core { get; set; }
+
+        public int Sort_No { get; set; }
+
+        [StringLength(200)]
+        public string Remark { get; set; }
+
+        [StringLength(20)]
+        public string Update_User { get; set; }
+
+        public DateTime Update_Time { get; set; }
+    }
+
     [Table("BS_SysConfig")]
     public class BS_SysConfig
     {
@@ -323,6 +357,7 @@ namespace PsnMgr.Models
         public virtual DbSet<BS_OperLog> BS_OperLog { get; set; }
         public virtual DbSet<BS_LoginLog> BS_LoginLog { get; set; }
         public virtual DbSet<BS_SysConfig> BS_SysConfig { get; set; }
+        public virtual DbSet<BS_Module> BS_Module { get; set; }
         public virtual DbSet<BS_PwdHistory> BS_PwdHistory { get; set; }
         public virtual DbSet<BS_AuthToken> BS_AuthToken { get; set; }
         public virtual DbSet<BS_UserExt> BS_UserExt { get; set; }

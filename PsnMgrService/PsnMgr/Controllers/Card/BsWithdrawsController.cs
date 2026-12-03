@@ -195,15 +195,17 @@ SELECT Person_ID, GETDATE(), ISNULL(Card_Balance, 0), @userNo, ISNULL(Card_Balan
                         }
                         flowId = Convert.ToInt64(inserted, CultureInfo.InvariantCulture);
 
-                        var affected = db.Exec(@"
+                        // 判断是否真的清零，用「事务内回读余额」而不是 OUTPUT / 受影响行数（ST_Card 上有触发器，两种方式都不可靠）
+                        db.Exec(@"
 UPDATE dbo.ST_Card
    SET Card_Balance = 0, Subsidy_Fund = 0, IC_Balance = 0, Update_Time = GETDATE()
  WHERE Person_ID = @personId AND Card_State = 0",
                             SqlSession.P("@personId", request.PersonId));
-                        if (affected != 1)
+                        if (!FundBiz.BalanceApplied(db, request.PersonId, 0m))
                         {
+                            var reason = CardState.Diagnose(db, request.PersonId);
                             db.Rollback();
-                            return BsApi.Fail(HttpStatusCode.Conflict, "40922", "卡状态已变化，取全部未执行");
+                            return BsApi.Fail(HttpStatusCode.Conflict, "40922", "取全部未执行：" + reason);
                         }
                         subsidyCleared = true;
                     }
@@ -222,8 +224,9 @@ VALUES (@personId, GETDATE(), @amount, @userNo, @before, @remark)",
                             SqlSession.P("@remark", remark));
                         flowId = inserted == null ? 0 : Convert.ToInt64(inserted, CultureInfo.InvariantCulture);
 
-                        // 条件带余额下限，由数据库判定是否超取；命中 0 行时按实际状态返回 40922 或 40921
-                        var affected = db.Exec(@"
+                        // 条件带余额下限，由数据库判定是否超取；命中 0 行时按实际状态返回 40922 或 40921。
+                        // 判断走「事务内回读余额」：ST_Card 上有触发器，OUTPUT 与受影响行数都不可靠
+                        db.Exec(@"
 UPDATE dbo.ST_Card
    SET Card_Balance = ISNULL(Card_Balance, 0) - @amount,
        IC_Balance   = @before - @amount,
@@ -234,14 +237,12 @@ UPDATE dbo.ST_Card
                             SqlSession.P("@before", before),
                             SqlSession.P("@personId", request.PersonId),
                             SqlSession.P("@minBalance", minBalance));
-                        if (affected != 1)
+                        if (!FundBiz.BalanceApplied(db, request.PersonId, before - amount))
                         {
+                            var reason = CardState.Diagnose(db, request.PersonId);
                             db.Rollback();
-                            var stateNow = db.ScalarInt("SELECT ISNULL(Card_State, 0) FROM dbo.ST_Card WHERE Person_ID = @id",
-                                SqlSession.P("@id", request.PersonId));
-                            if (stateNow != CardState.Normal)
-                                return BsApi.Fail(HttpStatusCode.Conflict, "40922", "卡状态已变为" + CardState.Text(stateNow) + "，取款未执行");
-                            return BsApi.Fail(HttpStatusCode.Conflict, "40921", "余额不足或已被其他窗口取款，请刷新后重试");
+                            return BsApi.Fail(HttpStatusCode.Conflict, "40922",
+                                "取款未执行：" + reason + "（若卡状态正常，则是余额不足或被其他窗口取款，请刷新后重试）");
                         }
 
                         subsidyCleared = FundBiz.ClearSubsidy(db, request.PersonId) > 0;
@@ -349,7 +350,9 @@ UPDATE dbo.ST_Card
 
                 parameters.Add(SqlSession.P("@offset", (page - 1) * pageSize));
                 parameters.Add(SqlSession.P("@size", pageSize));
+                // 分页用 ROW_NUMBER（SQL Server 2008 R2 不支持 OFFSET/FETCH）
                 var items = db.Query<FundRecordRow>(@"
+SELECT * FROM (
 SELECT t.ID_KEY        AS idKey,
        t.Person_ID     AS personId,
        p.Person_No     AS personNo,
@@ -360,14 +363,14 @@ SELECT t.ID_KEY        AS idKey,
        t.Take_Date     AS opTime,
        t.User_No       AS userNo,
        t.Remark        AS remark,
-       fl.Voucher_No   AS voucherNo
+       fl.Voucher_No   AS voucherNo,
+       ROW_NUMBER() OVER (ORDER BY t.Take_Date DESC, t.ID_KEY DESC) AS __rn
   FROM dbo.ST_TakeFund t
   INNER JOIN dbo.ST_Person p ON p.Person_ID = t.Person_ID
   OUTER APPLY (SELECT TOP 1 Voucher_No FROM dbo.BS_FundLog
                 WHERE Op_Type = 'WITHDRAW' AND Ext1 = CAST(t.ID_KEY AS VARCHAR(20))) fl
  WHERE " + filter + @"
- ORDER BY t.Take_Date DESC, t.ID_KEY DESC
- OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", parameters.ToArray());
+) x WHERE x.__rn BETWEEN @offset + 1 AND @offset + @size", parameters.ToArray());
 
                 return BsApi.Ok(new { total, items });
             }

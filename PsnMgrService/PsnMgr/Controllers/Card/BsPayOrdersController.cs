@@ -80,22 +80,24 @@ SELECT COUNT(1) FROM U u LEFT JOIN dbo.ST_Person p ON p.Person_ID = u.Person_id
 
                 parameters.Add(SqlSession.P("@offset", (page - 1) * pageSize));
                 parameters.Add(SqlSession.P("@size", pageSize));
+                // 分页用 ROW_NUMBER（SQL Server 2008 R2 不支持 OFFSET/FETCH）
                 var items = db.Query<PayOrderRow>(UnionSql + @"
+SELECT * FROM (
 SELECT u.IdKey AS idKey, u.Source AS source, u.Person_id AS personId, p.Person_No AS personNo,
        p.Person_Name AS personName, u.Card_No AS cardNo, u.OrderID AS orderId,
        u.Consume_Fund AS consumeFund, u.Subsidy_Fund AS subsidyFund, u.Consume_Time AS consumeTime,
        u.Pay_state AS payState, u.pay_type AS payType, u.Moc_No AS mocNo, u.System_No AS systemNo,
        u.Consume_Mode AS consumeMode, u.Before_Fund AS beforeFund, u.Repast_No AS repastNo, u.Ware_ID AS wareId,
        LEFT(ISNULL(u.recv_info, ''), 200) AS recvInfo,
-       n.Note_Type AS noteType, n.Note_Text AS noteText, n.Op_User AS noteUser, n.Op_Time AS noteTime
+       n.Note_Type AS noteType, n.Note_Text AS noteText, n.Op_User AS noteUser, n.Op_Time AS noteTime,
+       ROW_NUMBER() OVER (ORDER BY u.Consume_Time DESC, u.IdKey DESC) AS __rn
   FROM U u
   LEFT JOIN dbo.ST_Person p ON p.Person_ID = u.Person_id
   OUTER APPLY (SELECT TOP 1 Note_Type, Note_Text, Op_User, Op_Time
                  FROM dbo.BS_PayOrderNote b WHERE b.OrderID = u.OrderID
                 ORDER BY b.Op_Time DESC, b.ID_KEY DESC) n
 " + where + @"
- ORDER BY u.Consume_Time DESC, u.IdKey DESC
- OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", parameters.ToArray());
+) t WHERE t.__rn BETWEEN @offset + 1 AND @offset + @size", parameters.ToArray());
 
                 return BsApi.Ok(new { total, items, dateFrom = from, dateTo = to });
             }

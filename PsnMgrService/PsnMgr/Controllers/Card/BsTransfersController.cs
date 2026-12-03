@@ -168,7 +168,9 @@ VALUES (@personId, GETDATE(), @amount, @userNo, @before, @remark)",
                     flowId = inserted == null ? 0 : Convert.ToInt64(inserted, CultureInfo.InvariantCulture);
 
                     // 2 扣减主账户与 IC 余额，条件含状态与余额下限
-                    var affected = db.Exec(@"
+                    // 用「事务内回读余额」判断更新是否生效：ST_Card 上有触发器，
+                    // SQL Server 禁止带触发器的表用不带 INTO 的 OUTPUT，ExecuteNonQuery 的返回值也会被触发器叠加
+                    db.Exec(@"
 UPDATE dbo.ST_Card
    SET Card_Balance = ISNULL(Card_Balance, 0) - @amount,
        IC_Balance   = @before - @amount,
@@ -178,14 +180,13 @@ UPDATE dbo.ST_Card
                         SqlSession.P("@amount", amount),
                         SqlSession.P("@before", before),
                         SqlSession.P("@personId", request.PersonId));
-                    if (affected != 1)
+                    if (!FundBiz.BalanceApplied(db, request.PersonId, before - amount))
                     {
+                        var reason = CardState.Diagnose(db, request.PersonId);
                         db.Rollback();
-                        var stateNow = db.ScalarInt("SELECT ISNULL(Card_State, 0) FROM dbo.ST_Card WHERE Person_ID = @id",
-                            SqlSession.P("@id", request.PersonId));
-                        if (stateNow != CardState.Normal)
-                            return BsApi.Fail(HttpStatusCode.Conflict, "40922", "卡状态已变为" + CardState.Text(stateNow) + "，转账未执行");
-                        return BsApi.Fail(HttpStatusCode.Conflict, "40921", "余额不足或已被其他窗口取款，请刷新后重试");
+                        if (!reason.StartsWith("卡状态为正常", StringComparison.Ordinal))
+                            return BsApi.Fail(HttpStatusCode.Conflict, "40922", "转账未执行：" + reason);
+                        return BsApi.Fail(HttpStatusCode.Conflict, "40921", "转账未执行：余额不足或已被其他窗口取款，请刷新后重试（" + reason + "）");
                     }
 
                     // 3 按卡类规则清补贴
@@ -292,7 +293,9 @@ UPDATE dbo.ST_Card
 
                 parameters.Add(SqlSession.P("@offset", (page - 1) * pageSize));
                 parameters.Add(SqlSession.P("@size", pageSize));
+                // 分页用 ROW_NUMBER（SQL Server 2008 R2 不支持 OFFSET/FETCH）
                 var items = db.Query<FundRecordRow>(@"
+SELECT * FROM (
 SELECT t.ID_KEY          AS idKey,
        t.Person_ID       AS personId,
        p.Person_No       AS personNo,
@@ -303,14 +306,14 @@ SELECT t.ID_KEY          AS idKey,
        t.Transfer_Date   AS opTime,
        t.User_No         AS userNo,
        t.Remark          AS remark,
-       fl.Voucher_No     AS voucherNo
+       fl.Voucher_No     AS voucherNo,
+       ROW_NUMBER() OVER (ORDER BY t.Transfer_Date DESC, t.ID_KEY DESC) AS __rn
   FROM dbo.ST_TransferAccount t
   INNER JOIN dbo.ST_Person p ON p.Person_ID = t.Person_ID
   OUTER APPLY (SELECT TOP 1 Voucher_No FROM dbo.BS_FundLog
                 WHERE Op_Type = 'TRANSFER' AND Ext1 = CAST(t.ID_KEY AS VARCHAR(20))) fl
  WHERE " + filter + @"
- ORDER BY t.Transfer_Date DESC, t.ID_KEY DESC
- OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", parameters.ToArray());
+) x WHERE x.__rn BETWEEN @offset + 1 AND @offset + @size", parameters.ToArray());
 
                 return BsApi.Ok(new { total, items });
             }

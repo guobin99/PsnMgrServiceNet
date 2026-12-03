@@ -1,3 +1,4 @@
+using PsnMgr.Bs;
 using PsnMgr.Controllers.Api;
 using PsnMgr.Models;
 using System;
@@ -17,6 +18,7 @@ namespace PsnMgr.Controllers
     ///   然后 EXEC KQ_pd_CalcDaily 只重算涉及的日期，并给申请人写一条消息中心通知。
     /// 说明：按现场要求 KQ_SupplyTimeHistory 保持单写，本控制器不写历史表。
     /// </summary>
+    [BsRequireModule("attendance", "考勤管理")]
     public class Admin_KQ_ApplyController : ApiController
     {
         private PsnMgrEntities db = new PsnMgrEntities();

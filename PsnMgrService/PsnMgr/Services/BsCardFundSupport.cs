@@ -249,6 +249,27 @@ namespace PsnMgr.Bs
         public const string SourceWeb = "WEB";
         public const string SourceBatch = "BATCH";
 
+        /// <summary>
+        /// 资金类业务「更新卡余额」之后，确认这条 UPDATE 到底有没有落到库里。
+        ///
+        /// 为什么不用别的方式判断：
+        /// 1) 不能用 OUTPUT —— SQL Server 规定目标表上有启用的触发器时，
+        ///    DML 语句不能带不带 INTO 的 OUTPUT 子句（ST_Card 正是这种 CS 老表，会直接报 500）；
+        /// 2) 不能用 ExecuteNonQuery 的返回值 —— 触发器里的语句会叠加受影响行数（返回 2），
+        ///    触发器里写了 SET NOCOUNT ON 还会变成 -1，跟 1 比较必然误报。
+        ///
+        /// 事务内这一行已被本次 UPDATE 加了排他锁，其它连接改不动，所以回读值一定是本语句写入的值：
+        /// 等于预期 → 更新成功；不等 → 状态条件没命中（并发挂失/冻结）或本来就没这行。
+        /// </summary>
+        public static bool BalanceApplied(SqlSession db, int personId, decimal expected)
+        {
+            var now = db.Scalar("SELECT Card_Balance FROM dbo.ST_Card WHERE Person_ID = @id",
+                SqlSession.P("@id", personId));
+            if (now == null) return false;
+            var value = Convert.ToDecimal(now, CultureInfo.InvariantCulture);
+            return Math.Abs(value - expected) <= 0.005m;
+        }
+
         /// <summary>单笔上限，0 表示不限制。参数键 Card.Fund.MaxAmount，默认 50000。</summary>
         public static decimal MaxAmount(SqlSession db)
         {
