@@ -14,7 +14,7 @@ namespace PsnMgr.Controllers.Card
     /// 补贴发放。CS 的发放依赖临时表与多段 SQL，BS 改为「批次 + 逐人明细」：
     /// 批次写 BS_SubsidyBatch / BS_SubsidyBatchItem，资金数据仍写 ST_Subsidy 与 ST_Card，
     /// 保证 CS 的补贴报表与发放记录可正常读取。
-    /// 只使用补贴的卡类（Is_OnlySubsidy = 1）补贴余额被覆盖，其他卡类累加；
+    /// 只使用补贴的帐户类别（Is_OnlySubsidy = 1）补贴余额被覆盖，其他帐户类别累加；
     /// 主账户一律累加，Subsidy_Flag 发放置 0、领取置 1。
     /// </summary>
     [RoutePrefix("api/card/subsidies")]
@@ -117,7 +117,7 @@ SELECT COUNT(1) FROM dbo.BS_SubsidyBatch
                                                "LEFT JOIN dbo.ST_Department d ON d.Dept_ID = p.Dept_ID " +
                                                "LEFT JOIN dbo.ST_CardType ct ON RTRIM(ct.Type_No) = RTRIM(c.Type_No) " +
                                                "WHERE " + filter, parameters.ToArray());
-                if (personCount == 0) return BsApi.Fail((HttpStatusCode)422, "42208", "发放范围未命中任何持卡人，请调整部门、卡类或人员范围");
+                if (personCount == 0) return BsApi.Fail((HttpStatusCode)422, "42208", "发放范围未命中任何持卡人，请调整部门、帐户类别或人员范围");
                 var maxPersons = CardBiz.ConfigInt(db, "Card.Subsidy.MaxPersons", 500);
                 if (maxPersons > 0 && personCount > maxPersons)
                     return BsApi.Fail((HttpStatusCode)422, "42209", "命中人数 " + personCount + " 超过单批上限 " + maxPersons + " 人，请缩小范围或拆批");
@@ -813,7 +813,7 @@ VALUES (@personId, @date, @amount, @amount, @userNo, @remark, @type, GETDATE())"
                     SqlSession.P("@remark", CardBiz.Cut(batch.remark, 50)),
                     SqlSession.P("@type", batch.dataType));
 
-                // 3 只使用补贴的卡类覆盖补贴余额，其他卡类累加；主账户一律累加；补贴标记置 0
+                // 3 只使用补贴的帐户类别覆盖补贴余额，其他帐户类别累加；主账户一律累加；补贴标记置 0
                 var affected = db.Exec(@"
 UPDATE c
    SET c.Subsidy_Flag = 0,
@@ -894,16 +894,16 @@ UPDATE dbo.BS_SubsidyBatchItem
             return head + DateTime.Now.ToString("HHmmss", CultureInfo.InvariantCulture);
         }
 
-        /// <summary>解析发放范围：至少选择部门、卡类或人员之一。</summary>
+        /// <summary>解析发放范围：至少选择部门、帐户类别或人员之一。</summary>
         private static FundSubsidyScope BuildScope(FundSubsidyScope scope, out string text, out string error)
         {
             error = null;
             var built = scope ?? new FundSubsidyScope();
             var parts = new List<string>();
             if (built.DeptIds != null && built.DeptIds.Count > 0) parts.Add("部门 " + built.DeptIds.Count + " 个");
-            if (built.TypeNos != null && built.TypeNos.Count > 0) parts.Add("卡类 " + string.Join("/", built.TypeNos));
+            if (built.TypeNos != null && built.TypeNos.Count > 0) parts.Add("帐户类别 " + string.Join("/", built.TypeNos));
             if (built.PersonIds != null && built.PersonIds.Count > 0) parts.Add("指定人员 " + built.PersonIds.Count + " 人");
-            if (parts.Count == 0) error = "请至少选择部门、卡类或人员之一作为发放范围";
+            if (parts.Count == 0) error = "请至少选择部门、帐户类别或人员之一作为发放范围";
             text = string.Join("；", parts);
             return built;
         }

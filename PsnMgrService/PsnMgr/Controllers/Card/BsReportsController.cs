@@ -462,7 +462,7 @@ namespace PsnMgr.Controllers.Card
 
         /* ===================== 三、卡状态统计表 ===================== */
 
-        /// <summary>GET api/card/reports/card-state：状态统计（部门口径 + 部门×卡类矩阵）。</summary>
+        /// <summary>GET api/card/reports/card-state：状态统计（部门口径 + 部门×帐户类别矩阵）。</summary>
         [HttpGet]
         [Route("card-state")]
         [BsRequire("card:report:cardState")]
@@ -1062,8 +1062,8 @@ namespace PsnMgr.Controllers.Card
         {
             return new List<ReportColumn>
             {
-                ReportColumn.Of("typeNo", "卡类编号", "string", 110),
-                ReportColumn.Of("typeName", "卡类名称", "string", 160),
+                ReportColumn.Of("typeNo", "帐户类别编号", "string", 110),
+                ReportColumn.Of("typeName", "帐户类别名称", "string", 160),
                 ReportColumn.Of("foregiftShould", "押金应收", "money", 120, true),
                 ReportColumn.Of("foregiftActual", "押金实收", "money", 120, true),
                 ReportColumn.Of("chargeShould", "卡费应收", "money", 120, true),
@@ -1117,8 +1117,8 @@ namespace PsnMgr.Controllers.Card
             {
                 ReportColumn.Of("deptNo", "部门编号", "string", 110),
                 ReportColumn.Of("deptName", "部门名称", "string", 160),
-                ReportColumn.Of("typeNo", "卡类编号", "string", 110),
-                ReportColumn.Of("typeName", "卡类名称", "string", 140),
+                ReportColumn.Of("typeNo", "帐户类别编号", "string", 110),
+                ReportColumn.Of("typeName", "帐户类别名称", "string", 140),
                 ReportColumn.Of("normal", "正常", "int", 80, true),
                 ReportColumn.Of("loss", "挂失", "int", 80, true),
                 ReportColumn.Of("frozen", "冻结", "int", 80, true),
@@ -1154,7 +1154,7 @@ namespace PsnMgr.Controllers.Card
                 ReportColumn.Of("sex", "性别", "string", 70),
                 ReportColumn.Of("certCode", "证件号码", "string", 180),
                 ReportColumn.Of("cardNo", "卡号", "string", 130),
-                ReportColumn.Of("typeName", "卡类", "string", 120),
+                ReportColumn.Of("typeName", "帐户类别", "string", 120),
                 ReportColumn.Of("cardState", "卡状态", "state", 90),
                 ReportColumn.Of("validDate", "有效期", "date", 110),
                 ReportColumn.Of("cardBalance", "账户余额", "money", 120, true),
@@ -1173,7 +1173,7 @@ namespace PsnMgr.Controllers.Card
                 ReportColumn.Of("sex", "性别", "string", 70),
                 ReportColumn.Of("certCode", "证件号码", "string", 190),
                 ReportColumn.Of("cardNo", "卡号", "string", 130),
-                ReportColumn.Of("typeName", "卡类", "string", 120),
+                ReportColumn.Of("typeName", "帐户类别", "string", 120),
                 ReportColumn.Of("cardState", "卡状态", "state", 90),
                 ReportColumn.Of("validDate", "有效期", "date", 110),
                 ReportColumn.Of("cardBalance", "账户余额", "money", 120, true),
@@ -1203,7 +1203,7 @@ namespace PsnMgr.Controllers.Card
                     ReportColumn.Of("opType", "业务类型"),
                     ReportColumn.Of("amount", "金额", "money"),
                 }),
-                foregift = EmptyResult(new List<ReportColumn> { ReportColumn.Of("typeNo", "卡类编号") }),
+                foregift = EmptyResult(new List<ReportColumn> { ReportColumn.Of("typeNo", "帐户类别编号") }),
             };
         }
 

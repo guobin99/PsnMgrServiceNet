@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Data.SqlClient;
 using System.Globalization;
@@ -152,7 +152,7 @@ SELECT * FROM (
                 foreach (var item in items)
                 {
                     item.cardStateText = CardState.Text(item.cardState);
-                    // 卡密码：Card_Password 存的是 CS 后台 EncryptStr 的密文，这里按同一算法还原成明文供柜面核对
+                    // 帐户密码：Card_Password 存的是 CS 后台 EncryptStr 的密文，这里按同一算法还原成明文供柜面核对
                     item.cardPassword = string.IsNullOrWhiteSpace(item.cardPassword)
                         ? null
                         : CardCrypto.DecryptPassword(item.cardPassword);
@@ -216,8 +216,8 @@ SELECT * FROM (
                 var table = new List<string[]>();
                 table.Add(new[]
                 {
-                    "人员编号", "姓名", "部门", "卡号", "卡类", "状态", "主账户", "小账户", "押金",
-                    "开户时间", "有效期", "卡密码", "操作员", "更新时间",
+                    "人员编号", "姓名", "部门", "卡号", "帐户类别", "状态", "主账户", "小账户", "押金",
+                    "开户时间", "有效期", "帐户密码", "操作员", "更新时间",
                 });
                 foreach (var row in rows)
                 {
@@ -250,7 +250,7 @@ SELECT * FROM (
             }
         }
 
-        /// <summary>GET api/card/accounts/open-options：开户初始数据（卡类、账户信息、参数）。</summary>
+        /// <summary>GET api/card/accounts/open-options：开户初始数据（帐户类别、账户信息、参数）。</summary>
         [HttpGet]
         [Route("open-options")]
         [BsRequire("card:accountOpen:view")]
@@ -343,9 +343,10 @@ SELECT RTRIM(t.Type_No) AS typeNo, t.Type_Name AS typeName, ISNULL(t.Validity, 0
             var smallFund = request.SmallFund ?? 0m;
 
             if (request.PersonId <= 0) return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "请选择人员");
-            if (typeNo.Length == 0) return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "请选择卡类");
-            if (cardNo.Length == 0 || cardNo.Length > 12)
-                return BsApi.Fail(HttpStatusCode.BadRequest, "40008", "卡号长度必须在 1 至 12 位之间");
+            if (typeNo.Length == 0) return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "请选择帐户类别");
+            // 允许不填卡号建立虚拟账户（人员档案便捷开户、导入自动开户与 CS 虚拟账户口径一致）；填了则不超过 12 位
+            if (cardNo.Length > 12)
+                return BsApi.Fail(HttpStatusCode.BadRequest, "40008", "卡号长度不能超过 12 位");
             if (cardSn.Length > 12) return BsApi.Fail(HttpStatusCode.BadRequest, "40008", "卡号序列长度不能超过 12 位");
 
             string moneyError;
@@ -375,14 +376,14 @@ SELECT p.Person_ID AS personId, p.Person_No AS personNo, p.Person_Name AS person
                 var cardType = db.QuerySingle<CardTypeLite>(@"
 SELECT RTRIM(Type_No) AS typeNo, Type_Name AS typeName, ISNULL(Validity, 0) AS validity, ISNULL(Is_Del, 0) AS isDel
   FROM dbo.ST_CardType WHERE RTRIM(Type_No) = @no", SqlSession.P("@no", typeNo));
-                if (cardType == null) return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "卡类不存在");
-                if (cardType.isDel == true) return BsApi.Fail(HttpStatusCode.BadRequest, "40010", "卡类已停用，请重新选择");
+                if (cardType == null) return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "帐户类别不存在");
+                if (cardType.isDel == true) return BsApi.Fail(HttpStatusCode.BadRequest, "40010", "帐户类别已停用，请重新选择");
 
                 // 卡序列号只对 IC 卡启用：账户信息登记的卡类型不是 IC 卡时不允许录入
                 if (cardSn.Length > 0 && !CardBiz.IsIcCardType(CardBiz.CardInfoCardType(db)))
                     return BsApi.Fail(HttpStatusCode.BadRequest, "40014", "账户信息登记的卡类型不是 IC 卡，不启用卡序列号");
 
-                // ST_CardInfo 为全局单记录参数表，开户直接取该唯一记录，不按卡类匹配
+                // ST_CardInfo 为全局单记录参数表，开户直接取该唯一记录，不按帐户类别匹配
                 var info = db.QuerySingle<CardInfoLite>(@"
 SELECT TOP 1 ISNULL(Card_Foregift, 0) AS foregift, ISNULL(Card_Charge, 0) AS charge,
        ISNULL(SmallAccount_Max, 0) AS smallAccountMax, ISNULL(Day_DelSysBlack, 182) AS blackDays
@@ -409,19 +410,23 @@ SELECT TOP 1 ISNULL(Card_Foregift, 0) AS foregift, ISNULL(Card_Charge, 0) AS cha
                 if (validDate.Date < DateTime.Today)
                     return BsApi.Fail(HttpStatusCode.BadRequest, "40011", "有效期不能早于开户当日");
 
-                var ownerId = CardBiz.CardOwner(db, cardNo, request.PersonId);
-                if (ownerId > 0) return BsApi.Fail(HttpStatusCode.Conflict, "40911", "卡号已被占用，请更换卡号");
-                if (CardBiz.IsCardDisabled(db, cardNo))
-                    return BsApi.Fail(HttpStatusCode.Conflict, "40911", "卡号已禁用，禁止开户");
+                // 卡号相关校验只在填了卡号时执行；空卡号为虚拟账户，不参与占用/禁用/黑名单判断
+                if (cardNo.Length > 0)
+                {
+                    var ownerId = CardBiz.CardOwner(db, cardNo, request.PersonId);
+                    if (ownerId > 0) return BsApi.Fail(HttpStatusCode.Conflict, "40911", "卡号已被占用，请更换卡号");
+                    if (CardBiz.IsCardDisabled(db, cardNo))
+                        return BsApi.Fail(HttpStatusCode.Conflict, "40911", "卡号已禁用，禁止开户");
 
-                var blackDays = info == null ? 182 : (info.blackDays ?? 182);
-                var blackDate = CardBiz.BlacklistedSince(db, cardNo, blackDays);
-                if (blackDate != null && !request.ConfirmBlacklist)
-                    return BsApi.Fail(HttpStatusCode.Conflict, "40911",
-                        "该卡号在 " + blackDate.Value.ToString("yyyy-MM-dd") + " 进入黑名单，请确认后继续");
+                    var blackDays = info == null ? 182 : (info.blackDays ?? 182);
+                    var blackDate = CardBiz.BlacklistedSince(db, cardNo, blackDays);
+                    if (blackDate != null && !request.ConfirmBlacklist)
+                        return BsApi.Fail(HttpStatusCode.Conflict, "40911",
+                            "该卡号在 " + blackDate.Value.ToString("yyyy-MM-dd") + " 进入黑名单，请确认后继续");
+                }
 
                 var encryptedPassword = string.IsNullOrWhiteSpace(request.Password) ? null : CardCrypto.EncryptPassword(request.Password);
-                var encryptedCardNo = CardCrypto.EncryptCardNo(cardNo);
+                string encryptedCardNo = cardNo.Length == 0 ? null : CardCrypto.EncryptCardNo(cardNo);
                 var supplyRemark = CardBiz.Config(db, "Card.Open.SupplyRemark", "开户充值");
                 long logId = 0;
 
@@ -434,7 +439,7 @@ SELECT TOP 1 ISNULL(Card_Foregift, 0) AS foregift, ISNULL(Card_Charge, 0) AS cha
                         db.Rollback();
                         return BsApi.Fail(HttpStatusCode.Conflict, "40909", "该人员已开户，请转入修改卡信息或换卡");
                     }
-                    if (db.ScalarInt("SELECT COUNT(1) FROM dbo.ST_Person WITH (UPDLOCK, HOLDLOCK) WHERE Card_No = @no AND ISNULL(Is_Del, 0) = 0 AND Person_ID <> @id",
+                    if (cardNo.Length > 0 && db.ScalarInt("SELECT COUNT(1) FROM dbo.ST_Person WITH (UPDLOCK, HOLDLOCK) WHERE Card_No = @no AND ISNULL(Is_Del, 0) = 0 AND Person_ID <> @id",
                             SqlSession.P("@no", cardNo), SqlSession.P("@id", request.PersonId)) > 0)
                     {
                         db.Rollback();
@@ -458,12 +463,17 @@ VALUES
                         SqlSession.P("@small", smallFund),
                         SqlSession.P("@user", userNo));
 
-                    db.Exec(@"UPDATE dbo.ST_Person SET Card_No = @cardNo, Card_SN = @cardSn, C_PSD = @psd, update_time = GETDATE()
-                               WHERE Person_ID = @id",
-                        SqlSession.P("@cardNo", cardNo),
-                        SqlSession.P("@cardSn", cardSn.Length == 0 ? null : cardSn),
-                        SqlSession.P("@psd", encryptedCardNo),
-                        SqlSession.P("@id", request.PersonId));
+                    // 填了卡号才回写档案卡号与加密卡号；空卡号（虚拟账户）保留档案原有卡号
+                    if (cardNo.Length > 0)
+                        db.Exec(@"UPDATE dbo.ST_Person SET Card_No = @cardNo, Card_SN = @cardSn, C_PSD = @psd, update_time = GETDATE()
+                                   WHERE Person_ID = @id",
+                            SqlSession.P("@cardNo", cardNo),
+                            SqlSession.P("@cardSn", cardSn.Length == 0 ? null : cardSn),
+                            SqlSession.P("@psd", encryptedCardNo),
+                            SqlSession.P("@id", request.PersonId));
+                    else
+                        db.Exec("UPDATE dbo.ST_Person SET update_time = GETDATE() WHERE Person_ID = @id",
+                            SqlSession.P("@id", request.PersonId));
 
                     // Card_Balance 记录「充值前账户余额」，开户时账户尚未充值，因此为 0
                     db.Exec(@"INSERT INTO dbo.ST_SupplyFund (Person_ID, Supply_Fund, Card_Balance, User_No, Remark)
@@ -532,6 +542,138 @@ VALUES
             }
         }
 
+        /// <summary>
+        /// POST api/card/accounts/{personId}/issue-card：开卡。
+        /// 为「已开户但未填卡号」的虚拟账户绑定实体卡号；只回写 ST_Person 卡号/序列号/加密卡号，
+        /// 不动 ST_Card 余额、类别与流水（开户时已建立）。已开卡人员请走换卡与补卡。
+        /// </summary>
+        [HttpPost]
+        [Route("{personId:int}/issue-card")]
+        [BsRequire("card:accountOpen:open")]
+        public IHttpActionResult IssueCard(int personId, [FromBody] CardIssueRequest request)
+        {
+            if (request == null) return BsApi.BadRequest("请求内容不能为空");
+            var userNo = BsIdentity.CurrentUserNo();
+            if (string.IsNullOrWhiteSpace(userNo)) return BsApi.Unauthorized("未登录或令牌已过期");
+
+            var cardNo = (request.CardNo ?? string.Empty).Trim();
+            var cardSn = (request.CardSn ?? string.Empty).Trim();
+
+            if (personId <= 0) return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "请选择人员");
+            if (cardNo.Length == 0) return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "请填写卡号");
+            if (cardNo.Length > 12) return BsApi.Fail(HttpStatusCode.BadRequest, "40008", "卡号长度不能超过 12 位");
+            if (cardSn.Length > 12) return BsApi.Fail(HttpStatusCode.BadRequest, "40008", "卡号序列长度不能超过 12 位");
+            string pwdError;
+            if (!CardCrypto.IsValidPassword(request.Password, true, out pwdError))
+                return BsApi.Fail(HttpStatusCode.BadRequest, "40012", pwdError);
+
+            using (var db = SqlAccess.Open())
+            {
+                // 幂等：同一 requestNo 返回首次结果，不重复写审计
+                var previous = CardBiz.FindLogByRequest(db, request.RequestNo);
+                if (previous != null && previous.personId == personId)
+                {
+                    var snapshot0 = CardBiz.Snapshot(db, previous.personId);
+                    return BsApi.Ok(BuildOpenResult(previous.personId, snapshot0, previous.idKey), "重复提交，返回首次开卡结果");
+                }
+
+                var person = db.QuerySingle<CardPersonLite>(@"
+SELECT p.Person_ID AS personId, p.Person_No AS personNo, p.Person_Name AS personName, p.Is_Del AS isDel
+  FROM dbo.ST_Person p WHERE p.Person_ID = @id", SqlSession.P("@id", personId));
+                if (person == null) return BsApi.Fail((HttpStatusCode)422, "42201", "人员不存在或已注销");
+                if (person.isDel == true) return BsApi.Fail((HttpStatusCode)422, "42201", "人员已注销，请先恢复后再开卡");
+
+                if (db.ScalarInt("SELECT COUNT(1) FROM dbo.ST_Card WHERE Person_ID = @id", SqlSession.P("@id", personId)) == 0)
+                    return BsApi.Fail((HttpStatusCode)422, "42202", "该人员尚未开户，请先开户后再开卡");
+
+                var oldCardNo = db.Scalar("SELECT Card_No FROM dbo.ST_Person WHERE Person_ID = @id", SqlSession.P("@id", personId)) as string ?? string.Empty;
+                if (oldCardNo.Trim().Length > 0)
+                    return BsApi.Fail(HttpStatusCode.Conflict, "40909", "该人员已开卡，如需更换卡号请走换卡与补卡");
+
+                if (cardSn.Length > 0 && !CardBiz.IsIcCardType(CardBiz.CardInfoCardType(db)))
+                    return BsApi.Fail(HttpStatusCode.BadRequest, "40014", "账户信息登记的卡类型不是 IC 卡，不启用卡序列号");
+
+                var info = db.QuerySingle<CardInfoLite>(@"
+SELECT TOP 1 ISNULL(Card_Foregift, 0) AS foregift, ISNULL(Card_Charge, 0) AS charge,
+       ISNULL(SmallAccount_Max, 0) AS smallAccountMax, ISNULL(Day_DelSysBlack, 182) AS blackDays
+  FROM dbo.ST_CardInfo ORDER BY Card_Type");
+
+                var ownerId = CardBiz.CardOwner(db, cardNo, personId);
+                if (ownerId > 0) return BsApi.Fail(HttpStatusCode.Conflict, "40911", "卡号已被占用，请更换卡号");
+                if (CardBiz.IsCardDisabled(db, cardNo)) return BsApi.Fail(HttpStatusCode.Conflict, "40911", "卡号已禁用，禁止开卡");
+                if (CardBiz.IsCashierCard(db, cardNo)) return BsApi.Fail(HttpStatusCode.Conflict, "40911", "该卡号为出纳卡，禁止绑定到个人账户");
+                var blackDays = info == null ? 182 : (info.blackDays ?? 182);
+                var blackDate = CardBiz.BlacklistedSince(db, cardNo, blackDays);
+                if (blackDate != null && !request.ConfirmBlacklist)
+                    return BsApi.Fail(HttpStatusCode.Conflict, "40911",
+                        "该卡号在 " + blackDate.Value.ToString("yyyy-MM-dd") + " 进入黑名单，请确认后继续");
+
+                var encryptedCardNo = CardCrypto.EncryptCardNo(cardNo);
+                string encryptedPassword = string.IsNullOrWhiteSpace(request.Password) ? null : CardCrypto.EncryptPassword(request.Password);
+                long logId = 0;
+
+                db.Begin();
+                try
+                {
+                    if (db.ScalarInt(@"SELECT COUNT(1) FROM dbo.ST_Person WITH (UPDLOCK, HOLDLOCK)
+                                        WHERE RTRIM(ISNULL(Card_No, '')) = @no AND ISNULL(Is_Del, 0) = 0 AND Person_ID <> @id",
+                            SqlSession.P("@no", cardNo), SqlSession.P("@id", personId)) > 0)
+                    {
+                        db.Rollback();
+                        return BsApi.Fail(HttpStatusCode.Conflict, "40911", "卡号已被占用，请更换卡号");
+                    }
+                    var affected = db.Exec(@"UPDATE dbo.ST_Person WITH (UPDLOCK, HOLDLOCK)
+                                                SET Card_No = @cardNo, Card_SN = @cardSn, C_PSD = @psd, update_time = GETDATE()
+                                              WHERE Person_ID = @id AND RTRIM(ISNULL(Card_No, '')) = ''",
+                            SqlSession.P("@cardNo", cardNo),
+                            SqlSession.P("@cardSn", cardSn.Length == 0 ? null : cardSn),
+                            SqlSession.P("@psd", encryptedCardNo),
+                            SqlSession.P("@id", personId));
+                    if (affected == 0)
+                    {
+                        db.Rollback();
+                        return BsApi.Fail(HttpStatusCode.Conflict, "40909", "该人员已开卡或状态已变更，请刷新后重试");
+                    }
+
+                    if (encryptedPassword != null)
+                        db.Exec("UPDATE dbo.ST_Card SET Card_Password = @pwd, Update_Time = GETDATE() WHERE Person_ID = @id",
+                            SqlSession.P("@pwd", encryptedPassword), SqlSession.P("@id", personId));
+
+                    CardBiz.TouchExt(db, personId, cardNo, "ISSUE", userNo, null, null, null);
+                    logId = CardBiz.WriteLog(db, new CardLogEntry
+                    {
+                        PersonId = personId,
+                        CardNo = cardNo,
+                        NewCardNo = cardNo,
+                        OpType = "ISSUE",
+                        AfterState = CardState.Normal,
+                        RequestNo = request.RequestNo,
+                        Source = "WEB",
+                        OpUser = userNo,
+                        ClientIp = ClientIp(),
+                        Remark = CardBiz.Cut(request.Remark, 200) ?? "虚拟账户开卡",
+                    });
+                    db.Commit();
+                }
+                catch (Exception ex)
+                {
+                    db.Rollback();
+                    BsAudit.Log("card-account", "issue", "card", personId.ToString(CultureInfo.InvariantCulture),
+                        null, request, false, ex.Message);
+                    if (ex.Message.IndexOf("IX_BS_CardLog_Request", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return BsApi.Fail(HttpStatusCode.Conflict, "40913", "该请求已处理，请勿重复提交");
+                    return BsApi.ServerError("开卡失败：" + ex.Message);
+                }
+
+                var snapshot = CardBiz.Snapshot(db, personId);
+                var result = BuildOpenResult(personId, snapshot, logId);
+                BsAudit.Log("card-account", "issue", "card", personId.ToString(CultureInfo.InvariantCulture),
+                    null, new { cardNo, cardSn, passwordChanged = encryptedPassword != null });
+
+                return BsApi.Ok(result, "开卡成功");
+            }
+        }
+
         /// <summary>GET api/card/accounts/{personId}：账户与卡详情。</summary>
         [HttpGet]
         [Route("{personId:int}")]
@@ -556,7 +698,7 @@ VALUES
             }
         }
 
-        /// <summary>PUT api/card/accounts/{personId}：修改卡类、有效期与密码，不动余额。</summary>
+        /// <summary>PUT api/card/accounts/{personId}：修改帐户类别、有效期与密码，不动余额。</summary>
         [HttpPut]
         [Route("{personId:int}")]
         [BsRequire("card:accountOpen:update")]
@@ -575,8 +717,8 @@ VALUES
                 var cardType = db.QuerySingle<CardTypeLite>(@"
 SELECT RTRIM(Type_No) AS typeNo, Type_Name AS typeName, ISNULL(Validity, 0) AS validity, ISNULL(Is_Del, 0) AS isDel
   FROM dbo.ST_CardType WHERE RTRIM(Type_No) = @no", SqlSession.P("@no", typeNo));
-                if (cardType == null) return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "卡类不存在");
-                if (cardType.isDel == true) return BsApi.Fail(HttpStatusCode.BadRequest, "40010", "卡类已停用，请重新选择");
+                if (cardType == null) return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "帐户类别不存在");
+                if (cardType.isDel == true) return BsApi.Fail(HttpStatusCode.BadRequest, "40010", "帐户类别已停用，请重新选择");
 
                 string pwdError;
                 if (!CardCrypto.IsValidPassword(request.Password, true, out pwdError))
@@ -588,7 +730,7 @@ SELECT RTRIM(Type_No) AS typeNo, Type_Name AS typeName, ISNULL(Validity, 0) AS v
 
                 var typeChanged = !string.Equals(CardBiz.NormalizeTypeNo(before.typeNo), typeNo, StringComparison.Ordinal);
                 if (typeChanged && !request.ConfirmTypeChange)
-                    return BsApi.Fail(HttpStatusCode.Conflict, "40910", "卡类变更会影响消费限额与补贴规则，请确认后提交");
+                    return BsApi.Fail(HttpStatusCode.Conflict, "40910", "帐户类别变更会影响消费限额与补贴规则，请确认后提交");
 
                 var pwd = string.IsNullOrWhiteSpace(request.Password) ? null : CardCrypto.EncryptPassword(request.Password);
 
@@ -1216,6 +1358,17 @@ SELECT d.ID_KEY AS idKey, d.Person_ID AS personId, p.Person_No AS personNo, p.Pe
         public string ValidDate { get; set; }
         public decimal? MainFund { get; set; }
         public decimal? SmallFund { get; set; }
+        public bool ConfirmBlacklist { get; set; }
+        public string Remark { get; set; }
+        public string RequestNo { get; set; }
+    }
+
+    /// <summary>开卡请求：为已开户的虚拟账户绑定卡号，不动余额与流水。</summary>
+    public class CardIssueRequest
+    {
+        public string CardNo { get; set; }
+        public string CardSn { get; set; }
+        public string Password { get; set; }
         public bool ConfirmBlacklist { get; set; }
         public string Remark { get; set; }
         public string RequestNo { get; set; }

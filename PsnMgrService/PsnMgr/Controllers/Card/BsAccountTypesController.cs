@@ -41,7 +41,7 @@ SELECT RTRIM(t.Type_No)     AS typeNo,
        (SELECT COUNT(1) FROM dbo.ST_Card c WHERE RTRIM(c.Type_No) = RTRIM(t.Type_No)) AS cardCount
   FROM dbo.ST_CardType t";
 
-        /// <summary>GET api/card/account-types：卡类列表，附下一个可用编号。</summary>
+        /// <summary>GET api/card/account-types：帐户类别列表，附下一个可用编号。</summary>
         [HttpGet]
         [Route("")]
         [BsRequire("card:accountType:view")]
@@ -63,7 +63,7 @@ SELECT RTRIM(t.Type_No)     AS typeNo,
             }
         }
 
-        /// <summary>GET api/card/account-types/{typeNo}：卡类详情。</summary>
+        /// <summary>GET api/card/account-types/{typeNo}：帐户类别详情。</summary>
         [HttpGet]
         [Route("{typeNo}")]
         [BsRequire("card:accountType:view")]
@@ -73,7 +73,7 @@ SELECT RTRIM(t.Type_No)     AS typeNo,
             using (var db = SqlAccess.Open())
             {
                 var row = db.QuerySingle<CardTypeRow>(TypeSelect + " WHERE RTRIM(t.Type_No) = @no", SqlSession.P("@no", no));
-                if (row == null) return BsApi.Fail(HttpStatusCode.NotFound, "40405", "卡类不存在");
+                if (row == null) return BsApi.Fail(HttpStatusCode.NotFound, "40405", "帐户类别不存在");
                 return BsApi.Ok(row);
             }
         }
@@ -100,7 +100,7 @@ SELECT RTRIM(MOC_No) AS mocNo, MOC_Name AS mocName, RTRIM(System_No) AS systemNo
  WHERE RTRIM(System_No) IN ('LH', 'SF')
  ORDER BY System_No, MOC_No");
 
-                // SF_Repast 由消费子系统创建；未部署消费子系统时返回空列表，不影响卡类维护
+                // SF_Repast 由消费子系统创建；未部署消费子系统时返回空列表，不影响帐户类别维护
                 var hasRepast = db.ScalarInt(
                     "SELECT COUNT(1) FROM sys.objects WHERE object_id = OBJECT_ID('dbo.SF_Repast') AND type = 'U'") > 0;
                 var repasts = hasRepast
@@ -121,7 +121,7 @@ SELECT RTRIM(Repast_No) AS repastNo, Repast_Name AS repastName,
             }
         }
 
-        /// <summary>POST api/card/account-types：新增卡类。押金、卡费与小账户上限属于全局卡务参数，不在此写入。</summary>
+        /// <summary>POST api/card/account-types：新增帐户类别。押金、卡费与小账户上限属于全局卡务参数，不在此写入。</summary>
         [HttpPost]
         [Route("")]
         [BsRequire("card:accountType:create")]
@@ -130,7 +130,7 @@ SELECT RTRIM(Repast_No) AS repastNo, Repast_Name AS repastName,
             if (request == null) return BsApi.BadRequest("请求内容不能为空");
             var name = (request.TypeName ?? string.Empty).Trim();
             if (!CardRules.IsValidName(name))
-                return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "卡类名称必填，长度 1 至 20 位");
+                return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "帐户类别名称必填，长度 1 至 20 位");
 
             var fieldError = ValidateFields(request);
             if (fieldError != null) return fieldError;
@@ -140,14 +140,14 @@ SELECT RTRIM(Repast_No) AS repastNo, Repast_Name AS repastName,
                 var typeNo = CardBiz.NormalizeTypeNo(request.TypeNo);
                 if (typeNo.Length == 0) typeNo = NextTypeNo(db);
                 if (typeNo.Length == 0)
-                    return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "卡类编号已用满 3 位，请手工录入字母编号");
+                    return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "帐户类别编号已用满 3 位，请手工录入字母编号");
                 if (typeNo.Length > 3)
-                    return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "卡类编号为 1 至 3 位");
+                    return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "帐户类别编号为 1 至 3 位");
 
                 if (db.ScalarInt("SELECT COUNT(1) FROM dbo.ST_CardType WHERE RTRIM(Type_No) = @no", SqlSession.P("@no", typeNo)) > 0)
-                    return BsApi.Fail(HttpStatusCode.Conflict, "40907", "卡类编号已存在");
+                    return BsApi.Fail(HttpStatusCode.Conflict, "40907", "帐户类别编号已存在");
                 if (db.ScalarInt("SELECT COUNT(1) FROM dbo.ST_CardType WHERE Type_Name = @name", SqlSession.P("@name", name)) > 0)
-                    return BsApi.Fail(HttpStatusCode.Conflict, "40906", "卡类名称已存在");
+                    return BsApi.Fail(HttpStatusCode.Conflict, "40906", "帐户类别名称已存在");
 
                 db.Begin();
                 try
@@ -190,16 +190,16 @@ VALUES
                 {
                     db.Rollback();
                     BsAudit.Log("card-account-type", "create", "cardType", typeNo, null, request, false, ex.Message);
-                    return BsApi.ServerError("新增卡类失败：" + ex.Message);
+                    return BsApi.ServerError("新增帐户类别失败：" + ex.Message);
                 }
 
                 var created = db.QuerySingle<CardTypeRow>(TypeSelect + " WHERE RTRIM(t.Type_No) = @no", SqlSession.P("@no", typeNo));
                 BsAudit.Log("card-account-type", "create", "cardType", typeNo, null, created);
-                return BsApi.Ok(created, "卡类已新增");
+                return BsApi.Ok(created, "帐户类别已新增");
             }
         }
 
-        /// <summary>PUT api/card/account-types/{typeNo}：修改卡类，编号不可改。</summary>
+        /// <summary>PUT api/card/account-types/{typeNo}：修改帐户类别，编号不可改。</summary>
         [HttpPut]
         [Route("{typeNo}")]
         [BsRequire("card:accountType:update")]
@@ -209,7 +209,7 @@ VALUES
             var no = CardBiz.NormalizeTypeNo(typeNo);
             var name = (request.TypeName ?? string.Empty).Trim();
             if (!CardRules.IsValidName(name))
-                return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "卡类名称必填，长度 1 至 20 位");
+                return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "帐户类别名称必填，长度 1 至 20 位");
 
             var fieldError = ValidateFields(request);
             if (fieldError != null) return fieldError;
@@ -217,10 +217,10 @@ VALUES
             using (var db = SqlAccess.Open())
             {
                 var before = db.QuerySingle<CardTypeRow>(TypeSelect + " WHERE RTRIM(t.Type_No) = @no", SqlSession.P("@no", no));
-                if (before == null) return BsApi.Fail(HttpStatusCode.NotFound, "40405", "卡类不存在");
+                if (before == null) return BsApi.Fail(HttpStatusCode.NotFound, "40405", "帐户类别不存在");
                 if (db.ScalarInt("SELECT COUNT(1) FROM dbo.ST_CardType WHERE Type_Name = @name AND RTRIM(Type_No) <> @no",
                         SqlSession.P("@name", name), SqlSession.P("@no", no)) > 0)
-                    return BsApi.Fail(HttpStatusCode.Conflict, "40906", "卡类名称已存在");
+                    return BsApi.Fail(HttpStatusCode.Conflict, "40906", "帐户类别名称已存在");
 
                 db.Begin();
                 try
@@ -260,12 +260,12 @@ UPDATE dbo.ST_CardType
                 {
                     db.Rollback();
                     BsAudit.Log("card-account-type", "update", "cardType", no, before, request, false, ex.Message);
-                    return BsApi.ServerError("修改卡类失败：" + ex.Message);
+                    return BsApi.ServerError("修改帐户类别失败：" + ex.Message);
                 }
 
                 var after = db.QuerySingle<CardTypeRow>(TypeSelect + " WHERE RTRIM(t.Type_No) = @no", SqlSession.P("@no", no));
                 BsAudit.Log("card-account-type", "update", "cardType", no, before, after);
-                return BsApi.Ok(after, "卡类已保存，新限额立即对新旧卡生效");
+                return BsApi.Ok(after, "帐户类别已保存，新限额立即对新旧卡生效");
             }
         }
 
@@ -280,26 +280,26 @@ UPDATE dbo.ST_CardType
             using (var db = SqlAccess.Open())
             {
                 var exists = db.ScalarInt("SELECT COUNT(1) FROM dbo.ST_CardType WHERE RTRIM(Type_No) = @no", SqlSession.P("@no", no));
-                if (exists == 0) return BsApi.Fail(HttpStatusCode.NotFound, "40405", "卡类不存在");
+                if (exists == 0) return BsApi.Fail(HttpStatusCode.NotFound, "40405", "帐户类别不存在");
 
                 if (request.Disabled)
                 {
                     var occupied = db.ScalarInt("SELECT COUNT(1) FROM dbo.ST_Card WHERE RTRIM(Type_No) = @no", SqlSession.P("@no", no));
                     if (occupied > 0)
-                        return BsApi.Fail(HttpStatusCode.Conflict, "40908", string.Format("该卡类下仍有 {0} 个未销户账户，请先处理后再停用", occupied));
+                        return BsApi.Fail(HttpStatusCode.Conflict, "40908", string.Format("该帐户类别下仍有 {0} 个未销户账户，请先处理后再停用", occupied));
                 }
 
                 var affected = db.Exec("UPDATE dbo.ST_CardType SET Is_Del = @del WHERE RTRIM(Type_No) = @no",
                     SqlSession.P("@del", request.Disabled), SqlSession.P("@no", no));
-                if (affected == 0) return BsApi.Fail(HttpStatusCode.NotFound, "40405", "卡类不存在");
+                if (affected == 0) return BsApi.Fail(HttpStatusCode.NotFound, "40405", "帐户类别不存在");
 
                 BsAudit.Log("card-account-type", request.Disabled ? "disable" : "enable", "cardType", no,
                     new { isDel = !request.Disabled }, new { isDel = request.Disabled });
-                return BsApi.Ok(new { typeNo = no, isDel = request.Disabled }, request.Disabled ? "卡类已停用" : "卡类已启用");
+                return BsApi.Ok(new { typeNo = no, isDel = request.Disabled }, request.Disabled ? "帐户类别已停用" : "帐户类别已启用");
             }
         }
 
-        /// <summary>卡类编号生成：取现有纯数字编号最大值加一，保留原位数，超过 3 位时提示手工录入。</summary>
+        /// <summary>帐户类别编号生成：取现有纯数字编号最大值加一，保留原位数，超过 3 位时提示手工录入。</summary>
         private static string NextTypeNo(SqlSession db)
         {
             var rows = db.Query<CardTypeNoRow>(@"

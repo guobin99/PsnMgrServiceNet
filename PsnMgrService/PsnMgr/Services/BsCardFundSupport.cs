@@ -87,7 +87,7 @@ namespace PsnMgr.Bs
         public string ext2 { get; set; }
     }
 
-    /// <summary>资金业务上下文：一个账户、两类余额、卡类限额的一次读取。</summary>
+    /// <summary>资金业务上下文：一个账户、两类余额、帐户类别限额的一次读取。</summary>
     public class FundContextRow
     {
         public int personId { get; set; }
@@ -231,7 +231,7 @@ namespace PsnMgr.Bs
         public int pendingCount { get; set; }
     }
 
-    /// <summary>卡密码校验结果。</summary>
+    /// <summary>帐户密码校验结果。</summary>
     public class FundPwdCheck
     {
         public bool Ok { get; set; }
@@ -380,7 +380,7 @@ SELECT ID_KEY         AS idKey,
   FROM dbo.BS_FundLog WHERE Request_No = @no", SqlSession.P("@no", requestNo.Trim()));
         }
 
-        /// <summary>资金上下文：人员 + 卡 + 卡类 + 账户信息（全局单记录）+ 扩展锁定原因。</summary>
+        /// <summary>资金上下文：人员 + 卡 + 帐户类别 + 账户信息（全局单记录）+ 扩展锁定原因。</summary>
         public static FundContextRow Context(SqlSession db, int personId)
         {
             return db.QuerySingle<FundContextRow>(@"
@@ -417,7 +417,7 @@ SELECT c.Person_ID            AS personId,
  WHERE c.Person_ID = @id", SqlSession.P("@id", personId));
         }
 
-        /// <summary>按卡类规则清补贴：只使用补贴的卡类（Is_OnlySubsidy = 1）不清。</summary>
+        /// <summary>按帐户类别规则清补贴：只使用补贴的帐户类别（Is_OnlySubsidy = 1）不清。</summary>
         public static int ClearSubsidy(SqlSession db, int personId)
         {
             return db.Exec(@"
@@ -440,7 +440,7 @@ UPDATE dbo.ST_Card
             return CardBiz.ConfigInt(db, "Card.Fund.PwdLockMinutes", 10);
         }
 
-        /// <summary>卡密码校验：与 CS 相同的加密比较；失败计数与锁定写 BS_CardExt，不修改 ST_Card。</summary>
+        /// <summary>帐户密码校验：与 CS 相同的加密比较；失败计数与锁定写 BS_CardExt，不修改 ST_Card。</summary>
         public static FundPwdCheck VerifyPassword(SqlSession db, int personId, string plain)
         {
             var check = new FundPwdCheck();
@@ -450,13 +450,13 @@ UPDATE dbo.ST_Card
             {
                 check.Remaining = 0;
                 check.LockUntil = locked;
-                check.Message = "卡密码已锁定，请在 " + locked.Value.ToString("HH:mm", CultureInfo.InvariantCulture) + " 后重试";
+                check.Message = "帐户密码已锁定，请在 " + locked.Value.ToString("HH:mm", CultureInfo.InvariantCulture) + " 后重试";
                 return check;
             }
 
             if (string.IsNullOrWhiteSpace(plain))
             {
-                check.Message = "请输入卡密码";
+                check.Message = "请输入帐户密码";
                 return check;
             }
 
@@ -464,7 +464,7 @@ UPDATE dbo.ST_Card
                 SqlSession.P("@id", personId)) as string;
             if (string.IsNullOrWhiteSpace(stored))
             {
-                check.Message = "该卡尚未设置卡密码，请先在个人账户中设置";
+                check.Message = "该卡尚未设置帐户密码，请先在个人账户中设置";
                 return check;
             }
 
@@ -483,8 +483,8 @@ UPDATE dbo.ST_Card
             check.LockUntil = lockUntil;
             check.Remaining = Math.Max(0, maxFail - failCount);
             check.Message = lockUntil != null
-                ? "卡密码错误次数过多，已锁定至 " + lockUntil.Value.ToString("HH:mm", CultureInfo.InvariantCulture)
-                : "卡密码错误，还可尝试 " + check.Remaining + " 次";
+                ? "帐户密码错误次数过多，已锁定至 " + lockUntil.Value.ToString("HH:mm", CultureInfo.InvariantCulture)
+                : "帐户密码错误，还可尝试 " + check.Remaining + " 次";
             return check;
         }
 

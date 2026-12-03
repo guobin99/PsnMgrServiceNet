@@ -11,7 +11,7 @@ using PsnMgr.Bs;
 namespace PsnMgr.Controllers.Card
 {
     /// <summary>
-    /// 充值存款。CS 的既有行为：只查人员与卡状态，不校验卡密码；IC 卡先写卡后写库。
+    /// 充值存款。CS 的既有行为：只查人员与卡状态，不校验帐户密码；IC 卡先写卡后写库。
     /// 流水 ST_SupplyFund.Card_Balance 记「充值前余额」；主账户只增加「充值额减小账户额」，
     /// 小账户转账另写 ST_TransferAccount，且不更新 ST_Card.Card_SmallBalance（与 CS 一致）。
     /// </summary>
@@ -181,7 +181,7 @@ UPDATE dbo.ST_Card
                         return BsApi.Fail(HttpStatusCode.Conflict, "40922", "充值未执行：" + reason);
                     }
 
-                    // 3 按卡类规则清补贴：只使用补贴的卡类不清
+                    // 3 按帐户类别规则清补贴：只使用补贴的帐户类别不清
                     var subsidyCleared = false;
                     if (request.ClearSubsidy != false)
                         subsidyCleared = FundBiz.ClearSubsidy(db, request.PersonId) > 0;

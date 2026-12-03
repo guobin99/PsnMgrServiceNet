@@ -449,11 +449,11 @@ SELECT * FROM (
             using (var db = SqlAccess.Open())
             {
                 var snapshot = CardBiz.Snapshot(db, personId);
-                if (snapshot == null) return BsApi.Fail(HttpStatusCode.NotFound, "40914", "该人员尚未开户或已销户，不能修改卡密码");
+                if (snapshot == null) return BsApi.Fail(HttpStatusCode.NotFound, "40914", "该人员尚未开户或已销户，不能修改帐户密码");
 
                 var state = snapshot.cardState ?? 0;
                 if (state == CardState.Frozen)
-                    return BsApi.Fail(HttpStatusCode.Conflict, "40910", "冻结状态不允许修改卡密码，请先解冻");
+                    return BsApi.Fail(HttpStatusCode.Conflict, "40910", "冻结状态不允许修改帐户密码，请先解冻");
 
                 string pwdError;
                 if (!CardCrypto.IsValidPassword(request.NewPassword, false, out pwdError))
@@ -465,7 +465,7 @@ SELECT * FROM (
                 var locked = CardBiz.PasswordLockedUntil(db, personId);
                 if (locked != null)
                     return BsApi.Fail(HttpStatusCode.Forbidden, "40301",
-                        "卡密码连续错误已锁定，请于 " + locked.Value.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + " 后重试");
+                        "帐户密码连续错误已锁定，请于 " + locked.Value.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + " 后重试");
 
                 var authError = string.Empty;
                 var authOk = !string.IsNullOrWhiteSpace(request.AuthCode) && CardCrypto.VerifySuperPassword(db, request.AuthCode, out authError);
@@ -505,7 +505,7 @@ SELECT * FROM (
                     CardBiz.PasswordPassed(db, personId);
                     CardBiz.TouchExt(db, personId, snapshot.cardNo, "CHANGEPWD", userNo, null, null, null);
 
-                    var remark = string.IsNullOrWhiteSpace(request.Remark) ? "修改卡密码" : request.Remark.Trim();
+                    var remark = string.IsNullOrWhiteSpace(request.Remark) ? "修改帐户密码" : request.Remark.Trim();
                     var entry = new CardLogEntry();
                     entry.PersonId = personId;
                     entry.CardNo = snapshot.cardNo;
@@ -534,7 +534,7 @@ SELECT * FROM (
                     personId = personId,
                     cardWritten = request.CardWritten,
                     synced = request.CardWritten && syncCard,
-                }, request.CardWritten ? "卡密码已修改，卡内与库内已同步" : "卡密码已修改，但卡内未同步，终端可能仍使用旧密码");
+                }, request.CardWritten ? "帐户密码已修改，卡内与库内已同步" : "帐户密码已修改，但卡内未同步，终端可能仍使用旧密码");
             }
         }
 
@@ -568,7 +568,7 @@ SELECT * FROM (
                 rows.Add(new[] { "个人账户明细", string.Empty, string.Empty });
                 rows.Add(new[] { "人员编号", personNoText ?? string.Empty, "姓名", personNameText ?? string.Empty });
                 rows.Add(new[] { "部门", deptNameText ?? string.Empty, "卡号", cardNoText ?? string.Empty });
-                rows.Add(new[] { "卡类", isClosed ? string.Empty : (snapshot.typeNo ?? string.Empty) + " " + (snapshot.typeName ?? string.Empty), "卡状态", stateText });
+                rows.Add(new[] { "帐户类别", isClosed ? string.Empty : (snapshot.typeNo ?? string.Empty) + " " + (snapshot.typeName ?? string.Empty), "卡状态", stateText });
                 rows.Add(new[] { "主账户余额", (isClosed ? 0m : (snapshot.balance ?? 0m)).ToString("0.00", CultureInfo.InvariantCulture), "小账户余额", (isClosed ? 0m : (snapshot.smallBalance ?? 0m)).ToString("0.00", CultureInfo.InvariantCulture) });
                 rows.Add(new[] { "押金", (isClosed ? 0m : (snapshot.foregift ?? 0m)).ToString("0.00", CultureInfo.InvariantCulture), "卡费", (isClosed ? 0m : (snapshot.charge ?? 0m)).ToString("0.00", CultureInfo.InvariantCulture) });
                 rows.Add(new[]

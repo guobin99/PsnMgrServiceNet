@@ -112,7 +112,7 @@ namespace PsnMgr.Controllers.Api
             return DateTime.TryParse(s, out d) ? d : def;
         }
 
-        /// <summary>修改卡密码（验证旧 Card_Password）</summary>
+        /// <summary>修改帐户密码（验证旧 Card_Password）</summary>
         [HttpPost, Route("changepwd")]
         public IHttpActionResult ChangePwd([FromBody] ChangePwdReq req)
         {
@@ -128,7 +128,7 @@ namespace PsnMgr.Controllers.Api
             return Ok(new { success = true });
         }
 
-        /// <summary>挂失/解挂：校验卡密码后更新 ST_Card.Card_State（0=正常 1=挂失）</summary>
+        /// <summary>挂失/解挂：校验帐户密码后更新 ST_Card.Card_State（0=正常 1=挂失）</summary>
         [Authorize, HttpPost, Route("lockcard")]
         public IHttpActionResult LockCard([FromBody] LockCardReq req)
         {
@@ -158,7 +158,7 @@ namespace PsnMgr.Controllers.Api
             return Ok(new { success = true });
         }
 
-        /// <summary>重置卡密码：短信验证码 + 身份证号核验（ST_Person.id_number）</summary>
+        /// <summary>重置帐户密码：短信验证码 + 身份证号核验（ST_Person.id_number）</summary>
         [AllowAnonymous, HttpPost, Route("resetpwd")]
         public IHttpActionResult ResetPwd([FromBody] ResetPwdReq req)
         {

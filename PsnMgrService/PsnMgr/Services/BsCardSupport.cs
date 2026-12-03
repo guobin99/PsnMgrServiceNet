@@ -1036,6 +1036,7 @@ SELECT d.Dept_ID AS deptId, d.Dept_No AS deptNo, d.Dept_Name AS deptName, d.Dept
         public string deptNo { get; set; }
         public string deptName { get; set; }
         public string cardNo { get; set; }
+        public string accountType { get; set; }
         public string personType { get; set; }
         public string personTypeName { get; set; }
         public string certName { get; set; }

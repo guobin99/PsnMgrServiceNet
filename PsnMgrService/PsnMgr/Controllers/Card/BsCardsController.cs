@@ -554,7 +554,7 @@ SELECT ID_KEY AS idKey, UnLock_Date AS actionTime, User_No AS userNo, Remark AS 
                 "批量冻结完成：成功 " + success + " 条，失败 " + failed + " 条");
         }
 
-        /// <summary>GET api/card/cards/{personId}/change-context：换卡上下文（旧卡、卡类、余额）。</summary>
+        /// <summary>GET api/card/cards/{personId}/change-context：换卡上下文（旧卡、帐户类别、余额）。</summary>
         [HttpGet]
         [Route("{personId:int}/change-context")]
         [BsRequire("card:cardChange:view")]
@@ -567,7 +567,7 @@ SELECT ID_KEY AS idKey, UnLock_Date AS actionTime, User_No AS userNo, Remark AS 
 
                 var state = snapshot.cardState ?? 0;
                 // IC 判定以「账户信息设置」登记的卡类型为准（ST_CardInfo.Card_Type 含 IC）；
-                // 卡类编号 Type_No 是 '1'、'2' 这类序号，不含 IC，不能用它判断
+                // 帐户类别编号 Type_No 是 '1'、'2' 这类序号，不含 IC，不能用它判断
                 var isIcCard = CardBiz.IsIcCardType(CardBiz.CardInfoCardType(db));
                 return BsApi.Ok(new
                 {
@@ -694,7 +694,7 @@ SELECT ID_KEY AS idKey, UnLock_Date AS actionTime, User_No AS userNo, Remark AS 
                 if (CardBiz.IsCardDisabled(db, newCardNo)) return BsApi.Fail(HttpStatusCode.Conflict, "40911", "新卡号已禁用");
                 if (CardBiz.IsCashierCard(db, newCardNo)) return BsApi.Fail(HttpStatusCode.Conflict, "40918", "出纳卡不能作为人员卡");
 
-                // 补卡可免密，换卡必须校验旧卡密码
+                // 补卡可免密，换卡必须校验旧帐户密码
                 if (changeType == "CHANGE")
                 {
                     var verify = VerifyCardPassword(db, personId, snapshot, request.Password, request.AuthCode);
@@ -743,7 +743,7 @@ VALUES (@id, GETDATE(), @oldCardNo, @newCardNo, @fee, 0, @user, @remark)",
                         return BsApi.Fail(HttpStatusCode.Conflict, "40919", "卡号已被其他操作变更，请刷新后重试");
                     }
 
-                    // 3 IC 卡清小账户并恢复状态（只对卡类编号含 IC 的卡执行，否则会误删余额）
+                    // 3 IC 卡清小账户并恢复状态（只对帐户类别编号含 IC 的卡执行，否则会误删余额）
                     if (isIcCard)
                     {
                         db.Exec(@"UPDATE dbo.ST_Card SET Card_SmallBalance = 0, Card_State = 0, Update_Time = GETDATE()
@@ -1206,7 +1206,7 @@ SELECT ID_KEY AS idKey, Person_ID AS personId, Card_No AS cardNo, Op_Type AS opT
         }
 
         /// <summary>
-        /// 卡密码校验。模式由 Card.PwdVerify.Mode 控制：Card 必须卡密码；Manager 仅复核码；Both 二者其一。
+        /// 帐户密码校验。模式由 Card.PwdVerify.Mode 控制：Card 必须帐户密码；Manager 仅复核码；Both 二者其一。
         /// 连续失败达到阈值后锁定 10 分钟，只影响 BS 操作，不写 ST_Card。
         /// </summary>
         private IHttpActionResult VerifyCardPassword(SqlSession db, int personId, CardSnapshotRow snapshot, string password, string authCode)
@@ -1214,7 +1214,7 @@ SELECT ID_KEY AS idKey, Person_ID AS personId, Card_No AS cardNo, Op_Type AS opT
             var locked = CardBiz.PasswordLockedUntil(db, personId);
             if (locked != null)
                 return BsApi.Fail(HttpStatusCode.Forbidden, "40301",
-                    "卡密码连续错误已锁定，请于 " + locked.Value.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + " 后重试");
+                    "帐户密码连续错误已锁定，请于 " + locked.Value.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + " 后重试");
 
             var mode = CardBiz.Config(db, "Card.PwdVerify.Mode", "Card").Trim();
             var hasPassword = !string.IsNullOrWhiteSpace(snapshot.cardPassword);
@@ -1244,8 +1244,8 @@ SELECT ID_KEY AS idKey, Person_ID AS personId, Card_No AS cardNo, Op_Type AS opT
                 DateTime? bothUntil;
                 CardBiz.PasswordFailed(db, personId, maxFail, lockMinutes, out bothFails, out bothUntil);
                 return BsApi.Fail(HttpStatusCode.Forbidden, "40301", bothUntil == null
-                    ? "卡密码或复核码不正确，还可尝试 " + Math.Max(0, maxFail - bothFails) + " 次"
-                    : "卡密码或复核码连续错误，已锁定至 " + bothUntil.Value.ToString("HH:mm:ss", CultureInfo.InvariantCulture));
+                    ? "帐户密码或复核码不正确，还可尝试 " + Math.Max(0, maxFail - bothFails) + " 次"
+                    : "帐户密码或复核码连续错误，已锁定至 " + bothUntil.Value.ToString("HH:mm:ss", CultureInfo.InvariantCulture));
             }
 
             // 默认 Card 模式：卡未设置密码时视为无需校验
@@ -1260,8 +1260,8 @@ SELECT ID_KEY AS idKey, Person_ID AS personId, Card_No AS cardNo, Op_Type AS opT
             DateTime? lockUntil;
             CardBiz.PasswordFailed(db, personId, maxFail, lockMinutes, out failCount, out lockUntil);
             return BsApi.Fail(HttpStatusCode.Forbidden, "40301", lockUntil == null
-                ? "卡密码不正确，还可尝试 " + Math.Max(0, maxFail - failCount) + " 次"
-                : "卡密码连续错误，已锁定至 " + lockUntil.Value.ToString("HH:mm:ss", CultureInfo.InvariantCulture));
+                ? "帐户密码不正确，还可尝试 " + Math.Max(0, maxFail - failCount) + " 次"
+                : "帐户密码连续错误，已锁定至 " + lockUntil.Value.ToString("HH:mm:ss", CultureInfo.InvariantCulture));
         }
     }
 

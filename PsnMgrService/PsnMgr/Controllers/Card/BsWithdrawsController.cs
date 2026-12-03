@@ -11,7 +11,7 @@ using PsnMgr.Bs;
 namespace PsnMgr.Controllers.Card
 {
     /// <summary>
-    /// 用户取款。必须校验卡密码，可取款额 = 主账户余额 - 卡类最低余额（ST_CardType.Min_Balance）。
+    /// 用户取款。必须校验帐户密码，可取款额 = 主账户余额 - 帐户类别最低余额（ST_CardType.Min_Balance）。
     /// 「取全部」受参数控制，语义为清空主账户与补贴，流水备注固定 Clear To 0。
     /// 余额扣减一律使用带条件的 UPDATE（状态 + 余额下限），禁止先查后改，防并发超取。
     /// </summary>
@@ -57,7 +57,7 @@ namespace PsnMgr.Controllers.Card
             }
         }
 
-        /// <summary>POST api/card/withdraws/verify-password：卡密码校验，只返回结果不写流水。</summary>
+        /// <summary>POST api/card/withdraws/verify-password：帐户密码校验，只返回结果不写流水。</summary>
         [HttpPost]
         [Route("verify-password")]
         [BsRequire("card:withdraw:view")]
@@ -74,7 +74,7 @@ namespace PsnMgr.Controllers.Card
                 {
                     BsAudit.Log("card-fund", "withdraw-password", "ST_Card",
                         request.PersonId.ToString(CultureInfo.InvariantCulture), null, null, false, check.Message);
-                    return BsApi.Fail(HttpStatusCode.Forbidden, "40302", check.Message ?? "卡密码错误");
+                    return BsApi.Fail(HttpStatusCode.Forbidden, "40302", check.Message ?? "帐户密码错误");
                 }
                 return BsApi.Ok(new { ok = true, remaining = check.Remaining });
             }
@@ -156,9 +156,9 @@ namespace PsnMgr.Controllers.Card
                             + " 元，保底 " + minBalance.ToString("0.00", CultureInfo.InvariantCulture) + " 元）");
                 }
 
-                // 卡密码必须校验，密码只用于比较，不落库
+                // 帐户密码必须校验，密码只用于比较，不落库
                 var pwd = FundBiz.VerifyPassword(db, request.PersonId, request.Password);
-                if (!pwd.Ok) return BsApi.Fail(HttpStatusCode.Forbidden, "40302", pwd.Message ?? "卡密码错误");
+                if (!pwd.Ok) return BsApi.Fail(HttpStatusCode.Forbidden, "40302", pwd.Message ?? "帐户密码错误");
 
                 var voucher = FundBiz.VoucherNo(db, "WD");
                 var remark = takeAll
@@ -472,7 +472,7 @@ SELECT ID_KEY AS idKey, Request_No AS requestNo, Voucher_No AS voucherNo, Source
         public bool CardWritten { get; set; }
     }
 
-    /// <summary>卡密码校验请求体。</summary>
+    /// <summary>帐户密码校验请求体。</summary>
     public class FundPasswordRequest
     {
         public int PersonId { get; set; }

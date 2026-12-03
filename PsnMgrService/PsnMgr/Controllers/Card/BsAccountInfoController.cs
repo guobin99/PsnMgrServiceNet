@@ -55,7 +55,7 @@ SELECT TOP 1
 
         /// <summary>
         /// PUT api/card/account-info：保存全局账户信息。
-        /// 三条写语句在同一事务内：更新唯一记录、参数 IDCardLen、记录标识含 ID 时清零全部卡类 Is_OnlySubsidy。
+        /// 三条写语句在同一事务内：更新唯一记录、参数 IDCardLen、记录标识含 ID 时清零全部帐户类别 Is_OnlySubsidy。
         /// </summary>
         [HttpPut]
         [Route("")]
@@ -179,7 +179,7 @@ ELSE
     INSERT INTO dbo.ST_SysParam (Param_Code, Param_Name, Param_Value) VALUES ('IDCardLen', 'ID卡读卡长度', @len);",
                         SqlSession.P("@len", idCardLen));
 
-                    // 3 记录标识含 ID 时，CS 行为是清零全部卡类的 Is_OnlySubsidy（只使用补贴），此处保持一致
+                    // 3 记录标识含 ID 时，CS 行为是清零全部帐户类别的 Is_OnlySubsidy（只使用补贴），此处保持一致
                     if (targetCardType.ToUpperInvariant().IndexOf("ID", StringComparison.Ordinal) >= 0)
                         db.Exec("UPDATE dbo.ST_CardType SET Is_OnlySubsidy = 0");
 

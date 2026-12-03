@@ -42,7 +42,7 @@ namespace PsnMgr.Controllers.Api
             }
         }
 
-        /// <summary>工号(Person_No) + 卡密码(Card_Password) 登录</summary>
+        /// <summary>工号(Person_No) + 帐户密码(Card_Password) 登录</summary>
         [AllowAnonymous, HttpPost, Route("api/m/auth/login")]
         public IHttpActionResult Login([FromBody] MLogin req)
         {
@@ -56,8 +56,8 @@ namespace PsnMgr.Controllers.Api
             var row = q.FirstOrDefault();
             if (row == null)
             {
-                DbApiLogger.Write(Request.RequestUri.PathAndQuery, "POST", req.PersonNo, "登录失败：工号或卡密码错误", null, 0, false);
-                return Ok(new { success = false, msg = "工号或卡密码错误" });
+                DbApiLogger.Write(Request.RequestUri.PathAndQuery, "POST", req.PersonNo, "登录失败：工号或帐户密码错误", null, 0, false);
+                return Ok(new { success = false, msg = "工号或帐户密码错误" });
             }
             AfterWxIdentity(row.p, req.Code, req.Scene);
             return Ok(TokenResp(row.p, row.c.Card_Balance));
@@ -120,7 +120,7 @@ namespace PsnMgr.Controllers.Api
             return Ok(TokenResp(p, card == null ? 0 : card.Card_Balance));
         }
 
-        /// <summary>绑定：验证工号+卡密码（可选短信校验），写入 OpenID(H5)/UnionID(小程序)</summary>
+        /// <summary>绑定：验证工号+帐户密码（可选短信校验），写入 OpenID(H5)/UnionID(小程序)</summary>
         [AllowAnonymous, HttpPost, Route("api/m/auth/bind")]
         public async Task<IHttpActionResult> Bind([FromBody] MBind req)
         {
@@ -135,13 +135,13 @@ namespace PsnMgr.Controllers.Api
 
             if (hasPwd)
             {
-                // 密码模式：工号 + 卡密码
+                // 密码模式：工号 + 帐户密码
                 var encPwd = new EncryptDB().EncryptStr(req.Password);
                 person = (from p in db.ST_Person
                           join c in db.ST_Card on p.Person_ID equals c.Person_ID
                           where p.Person_No == req.PersonNo && !p.Is_Del && c.Card_Password == encPwd
                           select p).FirstOrDefault();
-                if (person == null) return Ok(new { success = false, msg = "工号或卡密码错误" });
+                if (person == null) return Ok(new { success = false, msg = "工号或帐户密码错误" });
             }
             else
             {
