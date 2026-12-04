@@ -379,6 +379,10 @@ SELECT RTRIM(Type_No) AS typeNo, Type_Name AS typeName, ISNULL(Validity, 0) AS v
                 if (cardType == null) return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "帐户类别不存在");
                 if (cardType.isDel == true) return BsApi.Fail(HttpStatusCode.BadRequest, "40010", "帐户类别已停用，请重新选择");
 
+                // IC 卡的开户金额写在卡片上：开户必须同时开卡（卡号必填）；ID 卡允许开虚拟账户
+                if (cardNo.Length == 0 && CardBiz.IsIcCardType(CardBiz.CardInfoCardType(db)))
+                    return BsApi.Fail(HttpStatusCode.BadRequest, "40005", "账户信息登记的卡类型为 IC 卡，开户必须同时写入卡片（卡号不能为空）");
+
                 // 卡序列号只对 IC 卡启用：账户信息登记的卡类型不是 IC 卡时不允许录入
                 if (cardSn.Length > 0 && !CardBiz.IsIcCardType(CardBiz.CardInfoCardType(db)))
                     return BsApi.Fail(HttpStatusCode.BadRequest, "40014", "账户信息登记的卡类型不是 IC 卡，不启用卡序列号");
