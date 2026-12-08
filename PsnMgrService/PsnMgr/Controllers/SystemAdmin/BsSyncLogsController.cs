@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.SqlClient;
 using System.Globalization;
@@ -34,9 +34,9 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/logs/sync</summary>
         [HttpGet]
         [Route("")]
-        [BsRequire("system:log:sync")]
-        public IHttpActionResult List(DateTime? begin, DateTime? end, string source, string syncType,
-            string direction, string status, string target, string taskCode, int page = 1, int pageSize = 20)
+        [BsRequire("system:log:sync", "card:log:view")]
+        public IHttpActionResult List(DateTime? begin = null, DateTime? end = null, string source = null, string syncType = null,
+            string direction = null, string status = null, string target = null, string taskCode = null, int page = 1, int pageSize = 20)
         {
             var range = QueryRange.Normalize(begin, end, 7, MaxSpanDays);
             if (range.Error != null) return BsApi.BadRequest(range.Error);
@@ -86,8 +86,8 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/logs/sync/{source}/{id}：详情，请求与响应按规则脱敏。</summary>
         [HttpGet]
         [Route("{source}/{id:long}")]
-        [BsRequire("system:log:sync")]
-        public IHttpActionResult Detail(string source, long id)
+        [BsRequire("system:log:sync", "card:log:view")]
+        public IHttpActionResult Detail(string source = null, long id = 0)
         {
             using (var db = SqlAccess.Open())
             {
@@ -124,7 +124,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         [HttpPost]
         [Route("{id:long}/retry")]
         [BsRequire("system:log:sync:retry")]
-        public IHttpActionResult Retry(long id)
+        public IHttpActionResult Retry(long id = 0)
         {
             using (var db = SqlAccess.Open())
             {
@@ -161,8 +161,8 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/logs/sync/export</summary>
         [HttpGet]
         [Route("export")]
-        [BsRequire("system:log:sync:export")]
-        public IHttpActionResult Export(DateTime? begin, DateTime? end, string source, string status)
+        [BsRequire("system:log:sync:export", "card:log:export")]
+        public IHttpActionResult Export(DateTime? begin = null, DateTime? end = null, string source = null, string status = null)
         {
             var range = QueryRange.Normalize(begin, end, 7, MaxSpanDays);
             if (range.Error != null) return BsApi.BadRequest(range.Error);

@@ -24,13 +24,16 @@ namespace PsnMgr.Controllers.SystemAdmin
         private const byte StatusFailed = 3;
         private const byte StatusCancelled = 4;
 
+        /// <summary>结算日必须早于今天的天数（CS uFinancialSettle 的界面约束，不放松）。</summary>
+        private const int SettleMinDays = 5;
+
         /* ---------------- 作业 ---------------- */
 
         /// <summary>GET api/system/maintenance/jobs</summary>
         [HttpGet]
         [Route("jobs")]
-        [BsRequire("system:maintain:view")]
-        public IHttpActionResult Jobs(string jobType, int? status, int page = 1, int pageSize = 20)
+        [BsRequire("system:maintain:view", "card:backup:view", "card:clean:view", "card:settlement:view")]
+        public IHttpActionResult Jobs(string jobType = null, int? status = null, int page = 1, int pageSize = 20)
         {
             if (page < 1) page = 1;
             pageSize = ClampInt(pageSize <= 0 ? 20 : pageSize, 1, 100);
@@ -63,7 +66,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/maintenance/jobs/{id}：作业详情与步骤日志。</summary>
         [HttpGet]
         [Route("jobs/{id:int}")]
-        [BsRequire("system:maintain:view")]
+        [BsRequire("system:maintain:view", "card:backup:view", "card:clean:view", "card:settlement:view")]
         public IHttpActionResult JobDetail(int id)
         {
             using (var db = SqlAccess.Open())
@@ -88,7 +91,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/maintenance/mode</summary>
         [HttpGet]
         [Route("mode")]
-        [BsRequire("system:maintain:view")]
+        [BsRequire("system:maintain:view", "card:backup:view", "card:clean:view", "card:settlement:view")]
         public IHttpActionResult GetMode()
         {
             using (var db = SqlAccess.Open())
@@ -137,7 +140,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>POST api/system/maintenance/backups：创建并立即执行完整备份。</summary>
         [HttpPost]
         [Route("backups")]
-        [BsRequire("system:maintain:backup")]
+        [BsRequire("system:maintain:backup", "card:backup:exec")]
         public IHttpActionResult CreateBackup([FromBody] BackupRequest request)
         {
             using (var db = SqlAccess.Open())
@@ -213,7 +216,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/maintenance/backups：备份历史（备份类作业）。</summary>
         [HttpGet]
         [Route("backups")]
-        [BsRequire("system:maintain:view")]
+        [BsRequire("system:maintain:view", "card:backup:view", "card:clean:view", "card:settlement:view")]
         public IHttpActionResult Backups(int page = 1, int pageSize = 20)
         {
             if (page < 1) page = 1;
@@ -234,8 +237,8 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/maintenance/fragmentation：全部索引碎片率；tableName 支持模糊匹配（含 schema 前缀）。</summary>
         [HttpGet]
         [Route("fragmentation")]
-        [BsRequire("system:maintain:view")]
-        public IHttpActionResult Fragmentation(string tableName)
+        [BsRequire("system:maintain:view", "card:backup:view", "card:clean:view", "card:settlement:view")]
+        public IHttpActionResult Fragmentation(string tableName = null)
         {
             using (var db = SqlAccess.Open())
             {
@@ -358,8 +361,8 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/maintenance/cleanup/preview：只统计不写库。</summary>
         [HttpGet]
         [Route("cleanup/preview")]
-        [BsRequire("system:maintain:view")]
-        public IHttpActionResult CleanupPreview(string cutoffDate)
+        [BsRequire("system:maintain:view", "card:backup:view", "card:clean:view", "card:settlement:view")]
+        public IHttpActionResult CleanupPreview(string cutoffDate = null)
         {
             DateTime cutoff;
             if (!DateTime.TryParse(cutoffDate, out cutoff))
@@ -412,7 +415,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>POST api/system/maintenance/cleanup：事务内按 Delete_Index 顺序结转并删除。</summary>
         [HttpPost]
         [Route("cleanup")]
-        [BsRequire("system:maintain:cleanup")]
+        [BsRequire("system:maintain:cleanup", "card:clean:exec")]
         public IHttpActionResult Cleanup([FromBody] CleanupRequest request)
         {
             if (request == null) return BsApi.BadRequest("请求体不能为空");
@@ -491,10 +494,69 @@ namespace PsnMgr.Controllers.SystemAdmin
             }
         }
 
+        /// <summary>
+        /// GET api/system/maintenance/settle/preview：九段结算预演，只统计不写库。
+        /// 与 NetCore 版同名同契约，字段与前端 SettlePreviewResult 一一对应。
+        /// </summary>
+        [HttpGet]
+        [Route("settle/preview")]
+        [BsRequire("system:maintain:view", "card:settlement:view")]
+        public IHttpActionResult SettlePreview(string settleDate = null, string deptNos = null)
+        {
+            // 默认取最晚可结算日（今天 - 5 天），与 CS uFinancialSettle 的界面约束一致
+            var date = DateTime.Today.AddDays(-SettleMinDays);
+            if (!string.IsNullOrWhiteSpace(settleDate))
+            {
+                DateTime parsed;
+                if (!DateTime.TryParse(settleDate, out parsed))
+                    return BsApi.BadRequest("结算日格式不正确（yyyy-MM-dd）");
+                date = parsed.Date;
+            }
+
+            using (var db = SqlAccess.Open())
+            {
+                decimal balanceGap;
+                int missingAccounts;
+                var segments = BsCardSettleEngine.Preview(db, date, out balanceGap, out missingAccounts);
+
+                var totalAmount = 0m;
+                var totalPersons = 0;
+                foreach (var segment in segments)
+                {
+                    totalAmount += segment.amount;
+                    if (segment.persons > totalPersons) totalPersons = segment.persons;
+                }
+
+                var last = LatestSettleDate(db);
+                var alreadyDone = SettleAlreadyDone(db, date);
+                var earliest = DateTime.Today.AddDays(-SettleMinDays);
+                var dateText = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+                return BsApi.Ok(new
+                {
+                    settleDate = dateText,
+                    deptNos,
+                    segments,
+                    totalAmount,
+                    totalPersons,
+                    balanceGap,
+                    missingAccounts,
+                    lastSettleDate = last == null ? (string)null : last.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    earliestDate = earliest.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    settleable = !alreadyDone && date.Date <= earliest.Date,
+                    alreadyDone,
+                    confirmCode = date.ToString("yyyyMMdd", CultureInfo.InvariantCulture),
+                    minDays = SettleMinDays,
+                    runningJobs = db.ScalarInt("SELECT COUNT(1) FROM dbo.BS_MaintJob WHERE Status = 1"),
+                    note = "预演不写库；执行前会复核 5 天规则、重复结算与确认码"
+                });
+            }
+        }
+
         /// <summary>POST api/system/maintenance/settle：结算任务交由 CS 结算程序执行，BS 只建单与留痕。</summary>
         [HttpPost]
         [Route("settle")]
-        [BsRequire("system:maintain:execute")]
+        [BsRequire("system:maintain:execute", "card:settlement:exec")]
         public IHttpActionResult Settle([FromBody] CleanupRequest request)
         {
             if (request == null) return BsApi.BadRequest("请求体不能为空");
@@ -506,6 +568,20 @@ namespace PsnMgr.Controllers.SystemAdmin
             {
                 if (!SysConfigStore.IsMaintenanceMode(db)) return BsApi.Fail(HttpStatusCode.Conflict, "40904", "请先开启维护模式");
                 if (request.BackupDone != true) return BsApi.BadRequest("执行结算前必须完成数据库备份");
+
+                // 门禁与 NetCore 版一致：作业互斥 40913 → 5 天规则 40918 → 重复结算 40919 → 确认码 40920
+                var running = db.ScalarInt("SELECT COUNT(1) FROM dbo.BS_MaintJob WHERE Status = 1");
+                if (running > 0) return BsApi.Fail(HttpStatusCode.Conflict, "40913", "有作业正在执行，请等待完成后再结算");
+                if (cutoff.Date > DateTime.Today.AddDays(-SettleMinDays))
+                    return BsApi.Fail(HttpStatusCode.Conflict, "40918",
+                        "结算日必须早于今天 " + SettleMinDays + " 天以上（CS 界面约束）");
+                if (SettleAlreadyDone(db, cutoff))
+                    return BsApi.Fail(HttpStatusCode.Conflict, "40919",
+                        "该结算日已完成结算或与上次结算日重复，请选择更晚的日期");
+
+                var expectCode = cutoff.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+                if (!string.Equals((request.ConfirmCode ?? string.Empty).Trim(), expectCode, StringComparison.Ordinal))
+                    return BsApi.Fail(HttpStatusCode.Conflict, "40920", "确认码不正确，请输入 " + expectCode);
 
                 var jobId = CreateJob(db, "settle", "财务结算至 " + cutoff.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                     new { cutoff = cutoff.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), note = "结算计算口径复用 CS uFinancialSettle" });
@@ -594,6 +670,30 @@ namespace PsnMgr.Controllers.SystemAdmin
                 "INSERT INTO dbo.BS_MaintLog (Job_ID, Step, Message, Affected, Log_Time) VALUES (@id, @step, @msg, @affected, GETDATE())",
                 SqlSession.P("@id", jobId), SqlSession.P("@step", Truncate(step, 100)),
                 SqlSession.P("@msg", Truncate(message, 1000)), SqlSession.P("@affected", (object)affected));
+        }
+
+        /// <summary>CS 参数 ST_SysParam(SETTLEDATE) 里记录的结算日，取不到返回 null。</summary>
+        private static DateTime? LatestSettleDate(SqlSession db)
+        {
+            var value = db.Scalar(
+                "SELECT TOP 1 Param_Value FROM dbo.ST_SysParam WHERE UPPER(Param_Code) = 'SETTLEDATE'");
+            var text = value == null || value is DBNull ? string.Empty : Convert.ToString(value);
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            DateTime parsed;
+            return DateTime.TryParse(text, out parsed) ? (DateTime?)parsed.Date : null;
+        }
+
+        /// <summary>该结算日是否已结算过：BS 作业留痕或 CS 结算参数任一命中即视为重复。</summary>
+        private static bool SettleAlreadyDone(SqlSession db, DateTime settleDate)
+        {
+            var text = settleDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var done = db.ScalarInt(
+                @"SELECT COUNT(1) FROM dbo.BS_MaintJob
+                   WHERE Job_Type = 'settle' AND Status = 2 AND Params_Json LIKE @like",
+                SqlSession.P("@like", "%" + text + "%"));
+            if (done > 0) return true;
+            var last = LatestSettleDate(db);
+            return last != null && last.Value.Date == settleDate.Date;
         }
 
         private static List<ClearTableRow> LoadClearTables(SqlSession db)

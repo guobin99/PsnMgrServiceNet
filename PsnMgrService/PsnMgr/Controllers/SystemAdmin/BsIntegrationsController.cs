@@ -600,9 +600,39 @@ namespace PsnMgr.Controllers.SystemAdmin
         {
             var days = GetRetainDays(db, "SYNC", 180);
             var cutoff = DateTime.Now.AddDays(-days);
-            var deleted = db.Exec("DELETE FROM dbo.BS_SyncLog WHERE Create_Time < @cutoff", SqlSession.P("@cutoff", cutoff));
-            if (deleted > 0) UpdateSnapshot(db, "SYNC");
-            return deleted;
+            var moved = 0;
+            // 先插后删（文档 9.4）：同步日志同样要留档。
+            // 表不存在时（老库未执行第 19 节脚本）退回直接删除，保证归档作业不整体失败。
+            var hasArchive = db.ScalarInt(
+                "SELECT CASE WHEN OBJECT_ID(N'dbo.BS_SyncLogArchive', N'U') IS NULL THEN 0 ELSE 1 END") == 1;
+            if (!hasArchive)
+            {
+                var deleted = db.Exec("DELETE FROM dbo.BS_SyncLog WHERE Create_Time < @cutoff", SqlSession.P("@cutoff", cutoff));
+                if (deleted > 0) UpdateSnapshot(db, "SYNC");
+                return deleted;
+            }
+
+            while (true)
+            {
+                var rows = db.Exec(
+                    @"INSERT INTO dbo.BS_SyncLogArchive (ID_KEY, Task_Code, Sync_Type, Direction, Target, Target_Key,
+                            Status, Message, Request_Body, Response_Body, Retry_Count, Elapsed, Trace_ID,
+                            Create_Time, Finish_Time, Archive_Time)
+                      SELECT TOP (10000) ID_KEY, Task_Code, Sync_Type, Direction, Target, Target_Key,
+                             Status, Message, Request_Body, Response_Body, Retry_Count, Elapsed, Trace_ID,
+                             Create_Time, Finish_Time, GETDATE()
+                        FROM dbo.BS_SyncLog WHERE Create_Time < @cutoff AND ID_KEY NOT IN (SELECT ID_KEY FROM dbo.BS_SyncLogArchive)",
+                    SqlSession.P("@cutoff", cutoff));
+                if (rows == 0) break;
+                db.Exec(
+                    @"DELETE TOP (10000) FROM dbo.BS_SyncLog
+                       WHERE Create_Time < @cutoff AND ID_KEY IN (SELECT ID_KEY FROM dbo.BS_SyncLogArchive)",
+                    SqlSession.P("@cutoff", cutoff));
+                moved += rows;
+                if (rows < 10000) break;
+            }
+            if (moved > 0) UpdateSnapshot(db, "SYNC");
+            return moved;
         }
 
         private static int GetRetainDays(SqlSession db, string logType, int fallback)

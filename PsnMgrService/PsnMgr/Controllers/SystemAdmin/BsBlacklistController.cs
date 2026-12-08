@@ -43,10 +43,11 @@ namespace PsnMgr.Controllers.SystemAdmin
 
         /// <summary>GET api/system/blacklist</summary>
         [HttpGet]
-        [Route("")]
-        [BsRequire("system:blacklist:view")]
-        public IHttpActionResult List(string cardNo, string personNo, string personName, int? deptId,
-            DateTime? begin, DateTime? end, string source, bool? releaseable, int page = 1, int pageSize = 20)
+        // GET 与 POST 不能共用 [Route("")]，否则 POST 挤掉 GET → 405；列表改走 list 子路径。
+        [Route("list")]
+        [BsRequire("system:blacklist:view", "card:blacklist:view")]
+        public IHttpActionResult List(string cardNo = null, string personNo = null, string personName = null, int? deptId = null,
+            DateTime? begin = null, DateTime? end = null, string source = null, bool? releaseable = null, int page = 1, int pageSize = 20)
         {
             if (page < 1) page = 1;
             pageSize = ClampInt(pageSize <= 0 ? 20 : pageSize, 1, 100);
@@ -113,7 +114,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/blacklist/{id}</summary>
         [HttpGet]
         [Route("{id:int}")]
-        [BsRequire("system:blacklist:view")]
+        [BsRequire("system:blacklist:view", "card:blacklist:view")]
         public IHttpActionResult Get(int id)
         {
             using (var db = SqlAccess.Open())
@@ -127,7 +128,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/blacklist/card/{cardNo}：按卡号反查人员与卡状态。</summary>
         [HttpGet]
         [Route("card/{cardNo}")]
-        [BsRequire("system:blacklist:view")]
+        [BsRequire("system:blacklist:view", "card:blacklist:view")]
         public IHttpActionResult CardLookup(string cardNo)
         {
             var no = (cardNo ?? string.Empty).Trim();
@@ -158,7 +159,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>POST api/system/blacklist：加入黑名单并同步卡状态。</summary>
         [HttpPost]
         [Route("")]
-        [BsRequire("system:blacklist:create")]
+        [BsRequire("system:blacklist:create", "card:blacklist:edit")]
         public IHttpActionResult Add([FromBody] BlacklistAddRequest request)
         {
             if (request == null) return BsApi.BadRequest("请求体不能为空");
@@ -239,7 +240,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>POST api/system/blacklist/import：按卡号批量加入。</summary>
         [HttpPost]
         [Route("import")]
-        [BsRequire("system:blacklist:create")]
+        [BsRequire("system:blacklist:create", "card:blacklist:edit")]
         public IHttpActionResult Import([FromBody] BlacklistImportRequest request)
         {
             if (request == null || request.Items == null || request.Items.Count == 0) return BsApi.BadRequest("导入内容为空");
@@ -278,7 +279,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>DELETE api/system/blacklist/{id}：释放（物理删除），并按规则恢复卡状态。</summary>
         [HttpDelete]
         [Route("{id:int}")]
-        [BsRequire("system:blacklist:delete")]
+        [BsRequire("system:blacklist:delete", "card:blacklist:edit")]
         public IHttpActionResult Release(int id, [FromBody] BlacklistReleaseRequest request, string reasonText = null)
         {
             var reason = (request == null ? reasonText : request.Reason ?? reasonText) ?? string.Empty;
@@ -334,8 +335,8 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/blacklist/export</summary>
         [HttpGet]
         [Route("export")]
-        [BsRequire("system:blacklist:export")]
-        public IHttpActionResult Export(string cardNo, string personName)
+        [BsRequire("system:blacklist:export", "card:blacklist:view")]
+        public IHttpActionResult Export(string cardNo = null, string personName = null)
         {
             using (var db = SqlAccess.Open())
             {

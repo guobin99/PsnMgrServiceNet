@@ -68,13 +68,33 @@ SELECT p.Person_ID              AS personId,
   LEFT JOIN dbo.ST_CardType ct   ON ct.Type_No = c.Type_No
   LEFT JOIN dbo.BS_PersonExt ext ON ext.Person_ID = p.Person_ID";
 
-        /// <summary>GET api/card/persons：分页查询，默认只查在册人员。</summary>
+        /// <summary>GET api/card/persons/list：分页查询，默认只查在册人员。
+        /// 无参数入口 + 手工解析 query：本项目的 Web API 路由对多参数 action 会匹配失败（404），
+        /// 无参数入口可正常命中，参数转交给 ListCore。</summary>
         [HttpGet]
-        [Route("")]
+        [Route("list")]
         [BsRequire("card:person:view")]
-        public IHttpActionResult List(string keyword, int? deptId, bool includeChildren = true, string personType = null,
-            string status = null, bool? hasPhoto = null, string updateFrom = null, string updateTo = null,
-            string sortBy = null, int page = 1, int pageSize = 20)
+        public IHttpActionResult List()
+        {
+            var q = Request.GetQueryNameValuePairs()
+                .ToDictionary(x => x.Key, x => x.Value, StringComparer.OrdinalIgnoreCase);
+            Func<string, string> s = key => q.TryGetValue(key, out var v) ? v : null;
+
+            int? deptId = null;
+            if (int.TryParse(s("deptId"), out var deptValue)) deptId = deptValue;
+            bool includeChildren = true;
+            if (bool.TryParse(s("includeChildren"), out var includeValue)) includeChildren = includeValue;
+            bool? hasPhoto = null;
+            if (bool.TryParse(s("hasPhoto"), out var photoValue)) hasPhoto = photoValue;
+            int.TryParse(s("page"), out var page);
+            int.TryParse(s("pageSize"), out var pageSize);
+
+            return ListCore(s("keyword"), deptId, includeChildren, s("personType"), s("status"),
+                hasPhoto, s("updateFrom"), s("updateTo"), s("sortBy"), page, pageSize);
+        }
+
+        private IHttpActionResult ListCore(string keyword, int? deptId, bool includeChildren, string personType,
+            string status, bool? hasPhoto, string updateFrom, string updateTo, string sortBy, int page, int pageSize)
         {
             page = CardRules.ClampPage(page);
             pageSize = CardRules.ClampPageSize(pageSize, 20);
@@ -165,12 +185,29 @@ SELECT p.Person_Type AS personType, COUNT(1) AS personCount
             }
         }
 
-        /// <summary>GET api/card/persons/export：按筛选条件导出 xlsx。</summary>
+        /// <summary>GET api/card/persons/export：按筛选条件导出 xlsx。无参数入口，参数转交 ExportCore。</summary>
         [HttpGet]
         [Route("export")]
         [BsRequire("card:person:export")]
-        public IHttpActionResult Export(string keyword, int? deptId, bool includeChildren = true, string personType = null,
-            string status = null, bool? hasPhoto = null, string updateFrom = null, string updateTo = null)
+        public IHttpActionResult Export()
+        {
+            var q = Request.GetQueryNameValuePairs()
+                .ToDictionary(x => x.Key, x => x.Value, StringComparer.OrdinalIgnoreCase);
+            Func<string, string> s = key => q.TryGetValue(key, out var v) ? v : null;
+
+            int? deptId = null;
+            if (int.TryParse(s("deptId"), out var deptValue)) deptId = deptValue;
+            bool includeChildren = true;
+            if (bool.TryParse(s("includeChildren"), out var includeValue)) includeChildren = includeValue;
+            bool? hasPhoto = null;
+            if (bool.TryParse(s("hasPhoto"), out var photoValue)) hasPhoto = photoValue;
+
+            return ExportCore(s("keyword"), deptId, includeChildren, s("personType"), s("status"),
+                hasPhoto, s("updateFrom"), s("updateTo"));
+        }
+
+        private IHttpActionResult ExportCore(string keyword, int? deptId, bool includeChildren, string personType,
+            string status, bool? hasPhoto, string updateFrom, string updateTo)
         {
             const int limit = 50000;
             using (var db = SqlAccess.Open())

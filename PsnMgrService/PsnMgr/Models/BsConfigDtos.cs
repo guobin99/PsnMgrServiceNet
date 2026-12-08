@@ -592,6 +592,15 @@ namespace PsnMgr.Models
         public bool? BackupDone { get; set; }
         public bool? CsExited { get; set; }
         public bool? Irreversible { get; set; }
+
+        /// <summary>结算确认码（yyyyMMdd），与前端 submitSettle 的 ConfirmCode 对应。</summary>
+        public string ConfirmCode { get; set; }
+
+        /// <summary>结算/清理的部门范围，逗号分隔的 Dept_No；为空表示全部。</summary>
+        public string DeptNos { get; set; }
+
+        /// <summary>入口域：card 表示卡务维护入口，其余按系统管理处理（只影响审计模块名）。</summary>
+        public string Domain { get; set; }
     }
 
     public class TransferRequest

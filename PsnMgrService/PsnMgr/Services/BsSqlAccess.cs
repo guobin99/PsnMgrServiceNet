@@ -107,6 +107,37 @@ namespace PsnMgr.Bs
             return rows.Count == 0 ? default(T) : rows[0];
         }
 
+        /// <summary>
+        /// 动态列查询：报表接口按存储过程输出列直接投影，列名不固定，无法映射到实体。
+        /// 键名保持数据库列名原样，调用方按需读取，避免新增列时改代码。
+        /// </summary>
+        public List<Dictionary<string, object>> QueryRows(string sql, params SqlParameter[] parameters)
+        {
+            var rows = new List<Dictionary<string, object>>();
+            using (var cmd = Build(sql, parameters))
+            using (var reader = cmd.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    var row = new Dictionary<string, object>(reader.FieldCount, StringComparer.OrdinalIgnoreCase);
+                    for (var i = 0; i < reader.FieldCount; i++)
+                    {
+                        var raw = reader.GetValue(i);
+                        row[reader.GetName(i)] = raw == null || raw == DBNull.Value ? null : raw;
+                    }
+                    rows.Add(row);
+                }
+            }
+            return rows;
+        }
+
+        /// <summary>动态列查询：仅取第一行，无数据返回 null。</summary>
+        public Dictionary<string, object> QuerySingleRow(string sql, params SqlParameter[] parameters)
+        {
+            var rows = QueryRows(sql, parameters);
+            return rows.Count == 0 ? null : rows[0];
+        }
+
         private SqlCommand Build(string sql, SqlParameter[] parameters)
         {
             var cmd = _connection.CreateCommand();

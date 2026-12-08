@@ -146,7 +146,7 @@ SELECT ID_KEY AS id, Table_Name AS tableName, Dict_Id AS dictId, Dict_Value AS d
                 if (dictId.Length == 0)
                 {
                     var max = db.ScalarInt(
-                        "SELECT ISNULL(MAX(TRY_CAST(Dict_Id AS INT)), 0) FROM dbo.ST_Dictionary WHERE Table_Name = @table",
+                        "SELECT ISNULL(MAX(CASE WHEN Dict_Id NOT LIKE '%[^0-9]%' AND LEN(Dict_Id) <= 9 THEN CAST(Dict_Id AS INT) END), 0) FROM dbo.ST_Dictionary WHERE Table_Name = @table",
                         SqlSession.P("@table", table));
                     dictId = (max + 1).ToString(CultureInfo.InvariantCulture);
                 }
@@ -299,7 +299,7 @@ VALUES (@table, @chsName, @id, @value, 0, @remark)",
                         if (dictId.Length == 0)
                         {
                             var max = db.ScalarInt(
-                                "SELECT ISNULL(MAX(TRY_CAST(Dict_Id AS INT)), 0) FROM dbo.ST_Dictionary WHERE Table_Name = @table",
+                                "SELECT ISNULL(MAX(CASE WHEN Dict_Id NOT LIKE '%[^0-9]%' AND LEN(Dict_Id) <= 9 THEN CAST(Dict_Id AS INT) END), 0) FROM dbo.ST_Dictionary WHERE Table_Name = @table",
                                 SqlSession.P("@table", table));
                             dictId = (max + 1).ToString(CultureInfo.InvariantCulture);
                         }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.SqlClient;
 using System.Globalization;
@@ -23,9 +23,9 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/logs/system</summary>
         [HttpGet]
         [Route("")]
-        [BsRequire("system:log:system")]
-        public IHttpActionResult List(DateTime? begin, DateTime? end, string user, string computer,
-            string systemNo, string source, string keyword, int page = 1, int pageSize = 20)
+        [BsRequire("system:log:system", "card:log:view")]
+        public IHttpActionResult List(DateTime? begin = null, DateTime? end = null, string user = null, string computer = null,
+            string systemNo = null, string source = null, string keyword = null, int page = 1, int pageSize = 20)
         {
             var range = QueryRange.Normalize(begin, end, 7, MaxSpanDays);
             if (range.Error != null) return BsApi.BadRequest(range.Error);
@@ -61,8 +61,8 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/logs/system/{id}?source=CS|BS</summary>
         [HttpGet]
         [Route("{id:long}")]
-        [BsRequire("system:log:system")]
-        public IHttpActionResult Detail(long id, string source)
+        [BsRequire("system:log:system", "card:log:view")]
+        public IHttpActionResult Detail(long id = 0, string source = null)
         {
             using (var db = SqlAccess.Open())
             {
@@ -91,8 +91,8 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/logs/system/export</summary>
         [HttpGet]
         [Route("export")]
-        [BsRequire("system:log:system:export")]
-        public IHttpActionResult Export(DateTime? begin, DateTime? end, string systemNo, string source, string keyword)
+        [BsRequire("system:log:system:export", "card:log:export")]
+        public IHttpActionResult Export(DateTime? begin = null, DateTime? end = null, string systemNo = null, string source = null, string keyword = null)
         {
             var range = QueryRange.Normalize(begin, end, 7, MaxSpanDays);
             if (range.Error != null) return BsApi.BadRequest(range.Error);
@@ -179,9 +179,9 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/logs/login</summary>
         [HttpGet]
         [Route("")]
-        [BsRequire("system:log:login")]
-        public IHttpActionResult List(DateTime? begin, DateTime? end, string userNo, string userName,
-            string source, string loginType, int? result, string ip, int page = 1, int pageSize = 20)
+        [BsRequire("system:log:login", "card:log:view")]
+        public IHttpActionResult List(DateTime? begin = null, DateTime? end = null, string userNo = null, string userName = null,
+            string source = null, string loginType = null, int? result = null, string ip = null, int page = 1, int pageSize = 20)
         {
             var range = QueryRange.Normalize(begin, end, 7, MaxSpanDays);
             if (range.Error != null) return BsApi.BadRequest(range.Error);
@@ -227,8 +227,8 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/logs/login/{id}?source=BS|CS</summary>
         [HttpGet]
         [Route("{id:long}")]
-        [BsRequire("system:log:login")]
-        public IHttpActionResult Detail(long id, string source)
+        [BsRequire("system:log:login", "card:log:view")]
+        public IHttpActionResult Detail(long id = 0, string source = null)
         {
             using (var db = SqlAccess.Open())
             {
@@ -283,7 +283,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/logs/login/statistics：顶部卡片与按小时分布。</summary>
         [HttpGet]
         [Route("statistics")]
-        [BsRequire("system:log:login")]
+        [BsRequire("system:log:login", "card:log:view")]
         public IHttpActionResult Statistics()
         {
             using (var db = SqlAccess.Open())
@@ -341,8 +341,8 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/logs/login/export</summary>
         [HttpGet]
         [Route("export")]
-        [BsRequire("system:log:login:export")]
-        public IHttpActionResult Export(DateTime? begin, DateTime? end, string result, string source)
+        [BsRequire("system:log:login:export", "card:log:export")]
+        public IHttpActionResult Export(DateTime? begin = null, DateTime? end = null, string result = null, string source = null)
         {
             var range = QueryRange.Normalize(begin, end, 7, MaxSpanDays);
             if (range.Error != null) return BsApi.BadRequest(range.Error);
@@ -444,10 +444,10 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/logs/oper</summary>
         [HttpGet]
         [Route("")]
-        [BsRequire("system:log:oper")]
-        public IHttpActionResult List(DateTime? begin, DateTime? end, string userNo, string userName,
-            string source, string module, string action, string targetKey, int? result,
-            string keyword, bool? highRiskOnly, int page = 1, int pageSize = 20)
+        [BsRequire("system:log:oper", "card:log:view")]
+        public IHttpActionResult List(DateTime? begin = null, DateTime? end = null, string userNo = null, string userName = null,
+            string source = null, string module = null, string action = null, string targetKey = null, int? result = null,
+            string keyword = null, bool? highRiskOnly = null, int page = 1, int pageSize = 20)
         {
             var range = QueryRange.Normalize(begin, end, 7, MaxSpanDays);
             if (range.Error != null) return BsApi.BadRequest(range.Error);
@@ -514,8 +514,8 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/logs/oper/{id}?source=BS|CS</summary>
         [HttpGet]
         [Route("{id:long}")]
-        [BsRequire("system:log:oper")]
-        public IHttpActionResult Detail(long id, string source)
+        [BsRequire("system:log:oper", "card:log:view")]
+        public IHttpActionResult Detail(long id = 0, string source = null)
         {
             using (var db = SqlAccess.Open())
             {
@@ -548,8 +548,8 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/logs/oper/diff?id=：前后值差异。</summary>
         [HttpGet]
         [Route("diff")]
-        [BsRequire("system:log:oper")]
-        public IHttpActionResult Diff(long id)
+        [BsRequire("system:log:oper", "card:log:view")]
+        public IHttpActionResult Diff(long id = 0)
         {
             using (var db = SqlAccess.Open())
             {
@@ -571,8 +571,8 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/logs/oper/export</summary>
         [HttpGet]
         [Route("export")]
-        [BsRequire("system:log:oper:export")]
-        public IHttpActionResult Export(DateTime? begin, DateTime? end, string module, string source)
+        [BsRequire("system:log:oper:export", "card:log:export")]
+        public IHttpActionResult Export(DateTime? begin = null, DateTime? end = null, string module = null, string source = null)
         {
             var range = QueryRange.Normalize(begin, end, 7, MaxSpanDays);
             if (range.Error != null) return BsApi.BadRequest(range.Error);
