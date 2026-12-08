@@ -44,7 +44,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/blacklist</summary>
         [HttpGet]
         [Route("")]
-        [BsRequire("system:blacklist:view", "card:blacklist:view")]
+        [BsRequire("system:blacklist:view")]
         public IHttpActionResult List(string cardNo, string personNo, string personName, int? deptId,
             DateTime? begin, DateTime? end, string source, bool? releaseable, int page = 1, int pageSize = 20)
         {
@@ -113,97 +113,21 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/blacklist/{id}</summary>
         [HttpGet]
         [Route("{id:int}")]
-        [BsRequire("system:blacklist:view", "card:blacklist:view")]
+        [BsRequire("system:blacklist:view")]
         public IHttpActionResult Get(int id)
         {
             using (var db = SqlAccess.Open())
             {
                 var row = db.QuerySingle<BlacklistItemDto>(BaseSelect + " WHERE b.ID_KEY = @id", SqlSession.P("@id", id));
                 if (row == null) return BsApi.NotFound("黑名单记录不存在");
-                // 操作历史（含已释放记录）从 BS_BlacklistLog 读取，按卡号聚合
-                row.history = LoadHistory(db, row.cardNo);
                 return BsApi.Ok(row);
-            }
-        }
-
-        /// <summary>GET api/system/blacklist/{id}/history：单条记录的操作留痕。</summary>
-        [HttpGet]
-        [Route("{id:int}/history")]
-        [BsRequire("system:blacklist:view", "card:blacklist:view")]
-        public IHttpActionResult History(int id)
-        {
-            using (var db = SqlAccess.Open())
-            {
-                var value = db.Scalar("SELECT Card_No FROM dbo.ST_BlackPerson WHERE ID_KEY = @id",
-                    SqlSession.P("@id", id));
-                if (value == null) return BsApi.NotFound("黑名单记录不存在");
-                var cardNo = value.ToString();
-                return BsApi.Ok(new { cardNo = cardNo, items = LoadHistory(db, cardNo) });
-            }
-        }
-
-        /// <summary>GET api/system/blacklist/logs：全部操作留痕（分页）。</summary>
-        [HttpGet]
-        [Route("logs")]
-        [BsRequire("system:blacklist:view", "card:blacklist:view")]
-        public IHttpActionResult Logs(string cardNo, string action, DateTime? begin, DateTime? end,
-            int page = 1, int pageSize = 20)
-        {
-            page = Math.Max(1, page);
-            if (pageSize <= 0) pageSize = 20;
-            if (pageSize > 100) pageSize = 100;
-
-            using (var db = SqlAccess.Open())
-            {
-                if (db.ScalarInt("SELECT CASE WHEN OBJECT_ID('dbo.BS_BlacklistLog', 'U') IS NULL THEN 0 ELSE 1 END") == 0)
-                    return BsApi.Ok(new { total = 0, items = new List<object>() });
-
-                var sql = new StringBuilder(
-                    "SELECT ID_KEY, Card_No, Person_ID, Action, Reason, Batch_No, Op_User, Op_Time FROM dbo.BS_BlacklistLog WHERE 1 = 1");
-                var parameters = new List<SqlParameter>();
-                if (!string.IsNullOrWhiteSpace(cardNo))
-                {
-                    sql.Append(" AND Card_No LIKE @card");
-                    parameters.Add(SqlSession.P("@card", "%" + cardNo.Trim() + "%"));
-                }
-                if (!string.IsNullOrWhiteSpace(action))
-                {
-                    sql.Append(" AND Action = @action");
-                    parameters.Add(SqlSession.P("@action", action.Trim().ToUpperInvariant()));
-                }
-                if (begin.HasValue)
-                {
-                    sql.Append(" AND Op_Time >= @begin");
-                    parameters.Add(SqlSession.P("@begin", begin.Value.Date));
-                }
-                if (end.HasValue)
-                {
-                    sql.Append(" AND Op_Time < @end");
-                    parameters.Add(SqlSession.P("@end", end.Value.Date.AddDays(1)));
-                }
-                sql.Append(" ORDER BY ID_KEY DESC");
-
-                var all = db.Query<BlacklistLogRow>(sql.ToString(), parameters.ToArray());
-                var items = all.Skip((page - 1) * pageSize).Take(pageSize).Select(r => new
-                {
-                    id = r.ID_KEY,
-                    cardNo = r.Card_No,
-                    personId = r.Person_ID,
-                    action = r.Action,
-                    actionText = ActionText(r.Action),
-                    reason = r.Reason,
-                    batchNo = r.Batch_No,
-                    opUser = r.Op_User,
-                    opTime = r.Op_Time.HasValue ? r.Op_Time.Value.ToString("yyyy-MM-dd HH:mm:ss") : null,
-                }).ToList();
-                return BsApi.Ok(new { total = all.Count, items = items });
             }
         }
 
         /// <summary>GET api/system/blacklist/card/{cardNo}：按卡号反查人员与卡状态。</summary>
         [HttpGet]
         [Route("card/{cardNo}")]
-        [BsRequire("system:blacklist:view", "card:blacklist:view")]
+        [BsRequire("system:blacklist:view")]
         public IHttpActionResult CardLookup(string cardNo)
         {
             var no = (cardNo ?? string.Empty).Trim();
@@ -234,38 +158,21 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>POST api/system/blacklist：加入黑名单并同步卡状态。</summary>
         [HttpPost]
         [Route("")]
-        [BsRequire("system:blacklist:create", "card:blacklist:create")]
+        [BsRequire("system:blacklist:create")]
         public IHttpActionResult Add([FromBody] BlacklistAddRequest request)
         {
             if (request == null) return BsApi.BadRequest("请求体不能为空");
             var cardNo = (request.Card_No ?? string.Empty).Trim();
-            if (cardNo.Length == 0) return BsApi.Fail(HttpStatusCode.BadRequest, "40008", "卡号不能为空");
-            if (cardNo.Length > 12) return BsApi.Fail(HttpStatusCode.BadRequest, "40008", "卡号长度必须在 1 至 12 位之间");
+            if (cardNo.Length == 0) return BsApi.BadRequest("卡号不能为空");
+            if (cardNo.Length > 12) return BsApi.BadRequest("卡号长度不得超过 12 位");
             var reason = (request.Reason ?? string.Empty).Trim();
-            if (reason.Length == 0) return BsApi.Fail(HttpStatusCode.BadRequest, "40018", "请填写加入原因");
+            if (reason.Length == 0) return BsApi.BadRequest("请填写加入原因");
 
             using (var db = SqlAccess.Open())
             {
-                if (db.ScalarInt("SELECT COUNT(1) FROM dbo.ST_BlackPerson WHERE Card_No = @card",
-                        SqlSession.P("@card", cardNo)) > 0)
-                    return BsApi.Fail(HttpStatusCode.Conflict, "40932", "卡号 " + cardNo + " 已在黑名单中");
-
-                // 卡号仍被在用人员持有：直接拉黑会让该人员无法交易，须先销户或换卡（BS 比 CS 收紧）
-                var holder = db.QuerySingle<CardHolder>(
-                    @"SELECT TOP 1 p.Person_ID AS personId, p.Person_No AS personNo, p.Person_Name AS personName
-                        FROM dbo.ST_Person p WHERE p.Card_No = @card AND ISNULL(p.Is_Del, 0) = 0",
+                var duplicate = db.ScalarInt("SELECT COUNT(1) FROM dbo.ST_BlackPerson WHERE Card_No = @card",
                     SqlSession.P("@card", cardNo));
-                if (holder != null)
-                    return BsApi.Fail(HttpStatusCode.Conflict, "40933",
-                        "该卡号仍在使用（" + holder.personName + "／" + holder.personNo + "），请先销户或换卡后再加入黑名单");
-
-                if (request.Person_ID.HasValue && request.Person_ID.Value > 0)
-                {
-                    var alive = db.ScalarInt(
-                        "SELECT COUNT(1) FROM dbo.ST_Person WHERE Person_ID = @pid AND ISNULL(Is_Del, 0) = 0",
-                        SqlSession.P("@pid", request.Person_ID.Value));
-                    if (alive == 0) return BsApi.Fail((HttpStatusCode)422, "42201", "指定的人员不存在或已注销");
-                }
+                if (duplicate > 0) return BsApi.StateConflict("该卡号已在黑名单中");
 
                 var person = db.QuerySingle<CardLookupDto>(
                     @"SELECT p.Person_ID AS personId, p.Person_No AS personNo, p.Person_Name AS personName,
@@ -309,8 +216,6 @@ namespace PsnMgr.Controllers.SystemAdmin
                         syncCreated = true;
                     }
 
-                    WriteLog(db, cardNo, personId, "CREATE", reason, null);
-
                     db.Commit();
                     ConfigAudit.Write("blacklist", "add", "blackPerson", id.ToString(CultureInfo.InvariantCulture),
                         null, new { cardNo, personId, reason, delSign, syncNow = syncCreated });
@@ -334,98 +239,51 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>POST api/system/blacklist/import：按卡号批量加入。</summary>
         [HttpPost]
         [Route("import")]
-        [BsRequire("system:blacklist:create", "card:blacklist:create")]
+        [BsRequire("system:blacklist:create")]
         public IHttpActionResult Import([FromBody] BlacklistImportRequest request)
         {
-            if (request == null || request.Items == null || request.Items.Count == 0)
-                return BsApi.BadRequest("导入内容为空");
-            if (request.Items.Count > 1000)
-                return BsApi.Fail(HttpStatusCode.BadRequest, "40008",
-                    "单次导入不能超过 1000 条（当前 " + request.Items.Count + " 条）");
-
+            if (request == null || request.Items == null || request.Items.Count == 0) return BsApi.BadRequest("导入内容为空");
             var added = 0;
-            var duplicate = 0;
-            var failed = 0;
-            var errors = new List<object>();
-            var batchNo = "BL" + DateTime.Now.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
-            var userNo = BsIdentity.CurrentUserNo();
+            var skipped = 0;
+            var errors = new List<string>();
 
             using (var db = SqlAccess.Open())
             {
-                db.Begin();
-                try
+                foreach (var item in request.Items)
                 {
-                    for (var i = 0; i < request.Items.Count; i++)
+                    var cardNo = (item.cardNo ?? string.Empty).Trim();
+                    if (cardNo.Length == 0) { skipped++; continue; }
+                    if (db.ScalarInt("SELECT COUNT(1) FROM dbo.ST_BlackPerson WHERE Card_No = @card", SqlSession.P("@card", cardNo)) > 0)
                     {
-                        var item = request.Items[i];
-                        var line = i + 2;   // 首行为表头
-                        var cardNo = (item.cardNo ?? string.Empty).Trim();
-                        if (cardNo.Length == 0 || cardNo.Length > 12)
-                        {
-                            failed++;
-                            errors.Add(new { line = line, cardNo = cardNo, message = "卡号为空或长度超过 12 位" });
-                            continue;
-                        }
-                        if (db.ScalarInt("SELECT COUNT(1) FROM dbo.ST_BlackPerson WHERE Card_No = @card",
-                                SqlSession.P("@card", cardNo)) > 0)
-                        {
-                            duplicate++;
-                            errors.Add(new { line = line, cardNo = cardNo, message = "该卡号已在黑名单，已跳过" });
-                            continue;
-                        }
-
-                        var holder = db.ScalarInt(
-                            "SELECT COUNT(1) FROM dbo.ST_Person WHERE Card_No = @card AND ISNULL(Is_Del, 0) = 0",
-                            SqlSession.P("@card", cardNo));
-                        if (holder > 0)
-                        {
-                            failed++;
-                            errors.Add(new { line = line, cardNo = cardNo, message = "该卡号仍在使用，请先销户或换卡" });
-                            continue;
-                        }
-
-                        db.Exec(
-                            @"INSERT INTO dbo.ST_BlackPerson (Person_ID, Card_No, Del_Date, Del_Sign, Remark, BS_User_No, BS_Add_Time)
-                              VALUES (NULL, @card, GETDATE(), 0, @remark, @user, GETDATE())",
-                            SqlSession.P("@card", cardNo),
-                            SqlSession.P("@remark", Truncate(item.reason ?? "批量导入", 50)),
-                            SqlSession.P("@user", userNo));
-                        WriteLog(db, cardNo, null, "IMPORT", item.reason ?? "批量导入", batchNo);
-                        added++;
+                        skipped++;
+                        errors.Add(cardNo + " 已在黑名单");
+                        continue;
                     }
-
-                    db.Commit();
+                    var personId = db.Scalar("SELECT TOP 1 Person_ID FROM dbo.ST_Person WHERE Card_No = @card AND ISNULL(Is_Del,0) = 0",
+                        SqlSession.P("@card", cardNo));
+                    db.Exec(
+                        @"INSERT INTO dbo.ST_BlackPerson (Person_ID, Card_No, Del_Date, Del_Sign, Remark, BS_User_No, BS_Add_Time)
+                          VALUES (@pid, @card, GETDATE(), 0, @remark, @user, GETDATE())",
+                        SqlSession.P("@pid", personId), SqlSession.P("@card", cardNo),
+                        SqlSession.P("@remark", Truncate(item.reason ?? "批量导入", 50)),
+                        SqlSession.P("@user", BsIdentity.CurrentUserNo()));
+                    added++;
                 }
-                catch
-                {
-                    db.Rollback();
-                    throw;
-                }
 
-                ConfigAudit.Write("blacklist", "import", "blackPerson", batchNo, null,
-                    new { added = added, duplicate = duplicate, failed = failed, total = request.Items.Count });
-                return BsApi.Ok(new
-                {
-                    batchNo = batchNo,
-                    total = request.Items.Count,
-                    added = added,
-                    duplicate = duplicate,
-                    skipped = duplicate,
-                    failed = failed,
-                    errors = errors,
-                }, "新增 " + added + " 条，重复 " + duplicate + " 条，失败 " + failed + " 条");
+                ConfigAudit.Write("blacklist", "import", "blackPerson", null, null, new { added, skipped });
+                return BsApi.Ok(new { added, skipped, errors }, "新增 " + added + " 条，跳过 " + skipped + " 条");
             }
         }
 
         /// <summary>DELETE api/system/blacklist/{id}：释放（物理删除），并按规则恢复卡状态。</summary>
         [HttpDelete]
         [Route("{id:int}")]
-        [BsRequire("system:blacklist:delete", "card:blacklist:delete")]
+        [BsRequire("system:blacklist:delete")]
         public IHttpActionResult Release(int id, [FromBody] BlacklistReleaseRequest request, string reasonText = null)
         {
             var reason = (request == null ? reasonText : request.Reason ?? reasonText) ?? string.Empty;
             reason = reason.Trim();
-            if (reason.Length == 0) return BsApi.Fail(HttpStatusCode.BadRequest, "40018", "释放黑名单必须填写释放原因");
+            if (reason.Length == 0) return BsApi.BadRequest("请填写释放原因");
 
             using (var db = SqlAccess.Open())
             {
@@ -443,7 +301,6 @@ namespace PsnMgr.Controllers.SystemAdmin
                 try
                 {
                     db.Exec("DELETE FROM dbo.ST_BlackPerson WHERE ID_KEY = @id", SqlSession.P("@id", id));
-                    WriteLog(db, row.cardNo, row.personId, "RELEASE", reason, null);
 
                     var newState = row.cardState;
                     if (row.personId.HasValue && row.personId.Value > 0)
@@ -477,7 +334,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         /// <summary>GET api/system/blacklist/export</summary>
         [HttpGet]
         [Route("export")]
-        [BsRequire("system:blacklist:export", "card:blacklist:export")]
+        [BsRequire("system:blacklist:export")]
         public IHttpActionResult Export(string cardNo, string personName)
         {
             using (var db = SqlAccess.Open())
@@ -524,74 +381,6 @@ namespace PsnMgr.Controllers.SystemAdmin
             if (value < min) return min;
             if (value > max) return max;
             return value;
-        }
-
-
-        private sealed class CardHolder
-        {
-            public int personId { get; set; }
-            public string personNo { get; set; }
-            public string personName { get; set; }
-        }
-
-        private sealed class BlacklistLogRow
-        {
-            public long ID_KEY { get; set; }
-            public string Card_No { get; set; }
-            public int? Person_ID { get; set; }
-            public string Action { get; set; }
-            public string Reason { get; set; }
-            public string Batch_No { get; set; }
-            public string Op_User { get; set; }
-            public DateTime? Op_Time { get; set; }
-        }
-
-        private static string ActionText(string action)
-        {
-            switch (action)
-            {
-                case "CREATE": return "加入黑名单";
-                case "IMPORT": return "批量导入";
-                case "RELEASE": return "释放";
-                default: return action;
-            }
-        }
-
-        /// <summary>写黑名单操作留痕。追加写，不改动 ST_BlackPerson。</summary>
-        private static void WriteLog(SqlSession db, string cardNo, int? personId, string action,
-            string reason, string batchNo)
-        {
-            if (db.ScalarInt("SELECT CASE WHEN OBJECT_ID('dbo.BS_BlacklistLog', 'U') IS NULL THEN 0 ELSE 1 END") == 0)
-                return;
-            db.Exec(
-                @"INSERT INTO dbo.BS_BlacklistLog (Card_No, Person_ID, Action, Reason, Batch_No, Op_User, Op_Time)
-                  VALUES (@card, @pid, @action, @reason, @batch, @user, GETDATE())",
-                SqlSession.P("@card", Truncate(cardNo, 12)), SqlSession.P("@pid", (object)personId ?? DBNull.Value),
-                SqlSession.P("@action", Truncate(action, 20)), SqlSession.P("@reason", Truncate(reason ?? string.Empty, 200)),
-                SqlSession.P("@batch", string.IsNullOrWhiteSpace(batchNo) ? (object)DBNull.Value : Truncate(batchNo, 30)),
-                SqlSession.P("@user", Truncate(BsIdentity.CurrentUserNo() ?? "system", 20)));
-        }
-
-        private static List<object> LoadHistory(SqlSession db, string cardNo)
-        {
-            if (db.ScalarInt("SELECT CASE WHEN OBJECT_ID('dbo.BS_BlacklistLog', 'U') IS NULL THEN 0 ELSE 1 END") == 0)
-                return new List<object>();
-
-            var rows = db.Query<BlacklistLogRow>(
-                @"SELECT TOP 100 ID_KEY, Card_No, Person_ID, Action, Reason, Batch_No, Op_User, Op_Time
-                    FROM dbo.BS_BlacklistLog WHERE Card_No = @card ORDER BY ID_KEY DESC",
-                SqlSession.P("@card", cardNo));
-
-            return rows.Select(r => (object)new
-            {
-                id = r.ID_KEY,
-                action = r.Action,
-                actionText = ActionText(r.Action),
-                reason = r.Reason,
-                batchNo = r.Batch_No,
-                opUser = r.Op_User,
-                opTime = r.Op_Time.HasValue ? r.Op_Time.Value.ToString("yyyy-MM-dd HH:mm:ss") : null,
-            }).ToList();
         }
 
         private static string Escape(string text)

@@ -98,34 +98,6 @@ namespace PsnMgr.Bs
             return int.TryParse(raw, out value) ? value : fallback;
         }
 
-        public static int GetInt(SqlSession db, string key, int fallback)
-        {
-            var raw = Get(db, key);
-            int value;
-            return int.TryParse(raw, out value) ? value : fallback;
-        }
-
-        public static decimal GetDecimal(string key, decimal fallback)
-        {
-            var raw = Get(key);
-            decimal value;
-            return decimal.TryParse(raw, NumberStyles.Any, CultureInfo.InvariantCulture, out value) ? value : fallback;
-        }
-
-        public static decimal GetDecimal(SqlSession db, string key, decimal fallback)
-        {
-            var raw = Get(db, key);
-            decimal value;
-            return decimal.TryParse(raw, NumberStyles.Any, CultureInfo.InvariantCulture, out value) ? value : fallback;
-        }
-
-        public static bool IsOn(SqlSession db, string key)
-        {
-            var raw = Get(db, key);
-            return string.Equals(raw, "1", StringComparison.Ordinal)
-                   || string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase);
-        }
-
         public static int GetConfigVersion(SqlSession db)
         {
             var raw = Get(db, ConfigVersionKey);
