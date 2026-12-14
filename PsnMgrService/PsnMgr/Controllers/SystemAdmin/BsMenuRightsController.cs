@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.Entity;
 using System.Linq;
@@ -157,7 +157,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         [HttpGet]
         [Route("roles/{roleNo}/rights")]
         [BsRequire("system:permission:view")]
-        public async Task<IHttpActionResult> RoleRights(string roleNo, string systemNo = "BS")
+        public async Task<IHttpActionResult> RoleRights(string roleNo = null, string systemNo = "BS")
         {
             if (string.IsNullOrWhiteSpace(systemNo)) systemNo = "BS";
 

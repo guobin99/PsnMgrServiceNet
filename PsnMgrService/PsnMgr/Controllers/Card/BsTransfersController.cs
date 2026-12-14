@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.SqlClient;
 using System.Globalization;
@@ -22,7 +22,7 @@ namespace PsnMgr.Controllers.Card
         [HttpGet]
         [Route("context")]
         [BsRequire("card:transfer:view")]
-        public IHttpActionResult Context(int personId, string cardNo)
+        public IHttpActionResult Context(int personId, string cardNo = null)
         {
             using (var db = SqlAccess.Open())
             {
@@ -248,10 +248,10 @@ UPDATE dbo.ST_Card
         [Route("records")]
         [BsRequire("card:transfer:view")]
         public IHttpActionResult Records(
-            int? personId,
-            string keyword,
-            string dateFrom,
-            string dateTo,
+            int? personId = null,
+            string keyword = null,
+            string dateFrom = null,
+            string dateTo = null,
             int page = 1,
             int pageSize = 20)
         {

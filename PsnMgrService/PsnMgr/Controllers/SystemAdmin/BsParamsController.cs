@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -25,7 +25,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         [HttpGet]
         [Route("")]
         [BsRequire("system:param:view")]
-        public IHttpActionResult List(string scope, string groupName, string keyword)
+        public IHttpActionResult List(string scope = null, string groupName = null, string keyword = null)
         {
             var def = ConfigScopes.Find(scope);
             if (def == null) return BsApi.BadRequest("未知的参数作用域");
@@ -262,7 +262,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         [HttpGet]
         [Route("backups")]
         [BsRequire("system:param:view")]
-        public IHttpActionResult BackupList(string scope)
+        public IHttpActionResult BackupList(string scope = null)
         {
             using (var db = SqlAccess.Open())
             {
@@ -453,7 +453,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         [HttpGet]
         [Route("export")]
         [BsRequire("system:param:export")]
-        public IHttpActionResult Export(string scope)
+        public IHttpActionResult Export(string scope = null)
         {
             var def = ConfigScopes.Find(scope);
             if (def == null) return BsApi.BadRequest("未知的参数作用域");

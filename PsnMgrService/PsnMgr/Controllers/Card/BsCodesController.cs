@@ -76,7 +76,7 @@ SELECT Table_Name AS tableName, MAX(Table_ChsName) AS tableChsName, COUNT(1) AS 
         [HttpGet]
         [Route("items")]
         [BsRequire("card:code:view")]
-        public IHttpActionResult Items(string tableName, string keyword = null, int page = 1, int pageSize = 200)
+        public IHttpActionResult Items(string tableName = null, string keyword = null, int page = 1, int pageSize = 200)
         {
             var table = CardRules.Trim(tableName);
             if (table.Length == 0) return BsApi.BadRequest("请指定编码表");
@@ -343,7 +343,7 @@ VALUES (@table, @chsName, @id, @value, 0, @remark)",
         [HttpGet]
         [Route("items/export")]
         [BsRequire("card:code:view")]
-        public IHttpActionResult Export(string tableName)
+        public IHttpActionResult Export(string tableName = null)
         {
             var table = CardRules.Trim(tableName);
             if (table.Length == 0) return BsApi.BadRequest("请指定编码表");

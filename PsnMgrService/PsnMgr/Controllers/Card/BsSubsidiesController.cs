@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.SqlClient;
 using System.Globalization;
@@ -364,9 +364,9 @@ UPDATE dbo.BS_SubsidyBatch SET Status = 'REVERSED', Finish_Time = GETDATE(),
         [Route("batches")]
         [BsRequire("card:subsidy:view")]
         public IHttpActionResult Batches(
-            string status,
-            string dateFrom,
-            string dateTo,
+            string status = null,
+            string dateFrom = null,
+            string dateTo = null,
             int page = 1,
             int pageSize = 20)
         {
@@ -420,7 +420,7 @@ SELECT Batch_No AS batchNo, Subsidy_Date AS subsidyDate, Amount AS amount, Data_
         [HttpGet]
         [Route("batches/{batchNo}")]
         [BsRequire("card:subsidy:view")]
-        public IHttpActionResult BatchDetail(string batchNo)
+        public IHttpActionResult BatchDetail(string batchNo = null)
         {
             using (var db = SqlAccess.Open())
             {

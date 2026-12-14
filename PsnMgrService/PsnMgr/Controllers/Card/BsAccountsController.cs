@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.SqlClient;
 using System.Globalization;
@@ -294,7 +294,7 @@ SELECT RTRIM(t.Type_No) AS typeNo, t.Type_Name AS typeName, ISNULL(t.Validity, 0
         [HttpGet]
         [Route("available")]
         [BsRequire("card:accountOpen:view")]
-        public IHttpActionResult Available(string cardNo, int personId = 0)
+        public IHttpActionResult Available(string cardNo = null, int personId = 0)
         {
             var no = (cardNo ?? string.Empty).Trim();
             if (no.Length == 0) return BsApi.Ok(new { cardNo = no, available = false, reason = "请输入卡号" });

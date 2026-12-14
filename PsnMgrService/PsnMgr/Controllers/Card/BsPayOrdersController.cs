@@ -44,13 +44,13 @@ WITH U AS (
         [Route("")]
         [BsRequire("card:payOrder:view")]
         public IHttpActionResult List(
-            string dateFrom,
-            string dateTo,
-            string cardNo,
-            string orderId,
-            string keyword,
-            int? payState,
-            string payType,
+            string dateFrom = null,
+            string dateTo = null,
+            string cardNo = null,
+            string orderId = null,
+            string keyword = null,
+            int? payState = null,
+            string payType = null,
             int page = 1,
             int pageSize = 20)
         {
@@ -107,7 +107,7 @@ SELECT u.IdKey AS idKey, u.Source AS source, u.Person_id AS personId, p.Person_N
         [HttpGet]
         [Route("summary")]
         [BsRequire("card:payOrder:view")]
-        public IHttpActionResult Summary(string dateFrom, string dateTo)
+        public IHttpActionResult Summary(string dateFrom = null, string dateTo = null)
         {
             using (var db = SqlAccess.Open())
             {
@@ -145,13 +145,13 @@ SELECT COUNT(1) AS orderCount,
         [Route("export")]
         [BsRequire("card:payOrder:export")]
         public HttpResponseMessage Export(
-            string dateFrom,
-            string dateTo,
-            string cardNo,
-            string orderId,
-            string keyword,
-            int? payState,
-            string payType)
+            string dateFrom = null,
+            string dateTo = null,
+            string cardNo = null,
+            string orderId = null,
+            string keyword = null,
+            int? payState = null,
+            string payType = null)
         {
             using (var db = SqlAccess.Open())
             {
@@ -213,7 +213,7 @@ SELECT TOP (@limit)
         [HttpGet]
         [Route("{idKey:int}")]
         [BsRequire("card:payOrder:view")]
-        public IHttpActionResult Detail(int idKey, string source)
+        public IHttpActionResult Detail(int idKey, string source = null)
         {
             using (var db = SqlAccess.Open())
             {
@@ -253,7 +253,7 @@ SELECT ID_KEY AS idKey, OrderID AS orderId, Pay_State_Snapshot AS payStateSnapsh
         [HttpGet]
         [Route("{idKey:int}/notes")]
         [BsRequire("card:payOrder:view")]
-        public IHttpActionResult Notes(int idKey, string source)
+        public IHttpActionResult Notes(int idKey, string source = null)
         {
             using (var db = SqlAccess.Open())
             {

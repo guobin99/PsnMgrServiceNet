@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.SqlClient;
 using System.Globalization;
@@ -25,7 +25,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         [HttpGet]
         [Route("tables")]
         [BsRequire("system:dict:view")]
-        public IHttpActionResult Tables(string keyword)
+        public IHttpActionResult Tables(string keyword = null)
         {
             using (var db = SqlAccess.Open())
             {
@@ -50,7 +50,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         [HttpGet]
         [Route("items")]
         [BsRequire("system:dict:view")]
-        public IHttpActionResult Items(string tableName, string keyword, int page = 1, int pageSize = 20)
+        public IHttpActionResult Items(string tableName = null, string keyword = null, int page = 1, int pageSize = 20)
         {
             if (string.IsNullOrWhiteSpace(tableName)) return BsApi.BadRequest("请指定编码表");
             if (page < 1) page = 1;
@@ -200,7 +200,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         [HttpGet]
         [Route("items/export")]
         [BsRequire("system:dict:view")]
-        public IHttpActionResult Export(string tableName)
+        public IHttpActionResult Export(string tableName = null)
         {
             if (string.IsNullOrWhiteSpace(tableName)) return BsApi.BadRequest("请指定编码表");
             using (var db = SqlAccess.Open())
@@ -321,7 +321,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         [HttpGet]
         [Route("meta/fields")]
         [BsRequire("system:dict:view")]
-        public IHttpActionResult MetaFields(string tableName)
+        public IHttpActionResult MetaFields(string tableName = null)
         {
             using (var db = SqlAccess.Open())
             {
@@ -346,7 +346,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         [HttpGet]
         [Route("meta/columns")]
         [BsRequire("system:dict:view")]
-        public IHttpActionResult MetaColumns(string tableName)
+        public IHttpActionResult MetaColumns(string tableName = null)
         {
             using (var db = SqlAccess.Open())
             {
@@ -458,7 +458,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         [HttpGet]
         [Route("consistency")]
         [BsRequire("system:dict:view")]
-        public IHttpActionResult Consistency(string tableName)
+        public IHttpActionResult Consistency(string tableName = null)
         {
             using (var db = SqlAccess.Open())
             {

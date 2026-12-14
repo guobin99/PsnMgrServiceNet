@@ -4,7 +4,7 @@ if exists(select * from syscolumns where id=object_id('ST_Department') and name=
 	alter table ST_Department alter column Dept_Name varchar(100)
 if not exists(select * from syscolumns where id=object_id('ST_Department') and name='Dept_Sort')  
 	alter table ST_Department add Dept_Sort int null	
-if not exists(select * from syscolumns where id=object_id('ST_Department') and name='Dept_Telphone')  
+if not exists(select * from syscolumns where id=object_id('ST_Department') and name='Dept_Telphone')
 	alter table ST_Department add Dept_Telphone varchar(30) null	
 if not exists(select * from syscolumns where id=object_id('ST_Department') and name='Create_Time')  
 	alter table ST_Department add Create_Time datetime null	
@@ -2494,6 +2494,12 @@ IF NOT EXISTS (SELECT 1 FROM dbo.BS_SyncTask WHERE Task_Code = 'LOG_ARCHIVE')
     INSERT INTO dbo.BS_SyncTask (Task_Code, Task_Name, Task_Type, Endpoint_Code, Direction, Batch_Size)
     VALUES ('LOG_ARCHIVE', N'日志归档', 'system', 'DB_MAIN', 'up', 500);
 GO
+-- 迁移：历史库的 LOG_ARCHIVE 未绑定端点，补挂到 DB_MAIN，使其能在"接口与集成"页显示并执行。
+-- 仅补 Endpoint_Code IS NULL 的记录，不覆盖现场已绑定的值；可反复执行。
+UPDATE dbo.BS_SyncTask
+   SET Endpoint_Code = 'DB_MAIN', Update_Time = GETDATE()
+ WHERE Task_Code = 'LOG_ARCHIVE' AND Endpoint_Code IS NULL;
+GO
 IF NOT EXISTS (SELECT 1 FROM dbo.BS_LogPolicy WHERE Log_Type = 'OPER')
     INSERT INTO dbo.BS_LogPolicy (Log_Type, Retain_Days, Archive_Enabled) VALUES ('OPER', 1095, 1);
 IF NOT EXISTS (SELECT 1 FROM dbo.BS_LogPolicy WHERE Log_Type = 'LOGIN')
@@ -3406,23 +3412,26 @@ GO
 
 /*==============================================================================
   第 17 节  卡务中心 - 读写卡（USB HID 读卡器）
-  与 NetCore 版 App_Data/update.sql 第 17 节一致，两端共用同一数据库，脚本幂等
+  依据《人脸通BS系统-卡务中心-账户与卡详细设计文档》与 CS 的 MFRC500 读写卡实现
   - 只增不删：不修改、不重命名、不删除 CS 既有对象
+  - 读卡器操作全部在浏览器端通过 WebHID 完成，服务端只下发参数、校验卡号、留审计
   - 新增 BS_CardReaderOp（写卡审计）一张表；参数统一放 BS_SysConfig
+  - 脚本幂等，可重复执行
 ==============================================================================*/
+/*---------- 17.1 新增表：写卡审计 ----------*/
 IF OBJECT_ID('dbo.BS_CardReaderOp', 'U') IS NULL
     CREATE TABLE dbo.BS_CardReaderOp (
         ID_KEY          BIGINT IDENTITY(1,1) NOT NULL,
-        Scene           VARCHAR(20)   NOT NULL,
+        Scene           VARCHAR(20)   NOT NULL,   -- ISSUE/CHANGE/RECHARGE/WITHDRAW/TRANSFER/PASSWORD/DCORDER/BIND
         Card_No         VARCHAR(12)   NULL,
         Person_ID       INT           NULL,
-        Card_SN         VARCHAR(20)   NULL,
+        Card_SN         VARCHAR(20)   NULL,       -- 卡序列号（IC 卡 UID / ID 卡序列号）
         Success         BIT           NOT NULL CONSTRAINT DF_BS_CardReaderOp_Succ DEFAULT (0),
         Step_Count      INT           NOT NULL CONSTRAINT DF_BS_CardReaderOp_Step DEFAULT (0),
-        Steps           NVARCHAR(MAX) NULL,
-        Card_Snapshot   NVARCHAR(MAX) NULL,
+        Steps           NVARCHAR(MAX) NULL,       -- 逐步结果 JSON
+        Card_Snapshot   NVARCHAR(MAX) NULL,       -- 写后卡内数据快照 JSON
         Request_No      VARCHAR(40)   NULL,
-        Client_Time     DATETIME      NULL,
+        Client_Time     DATETIME      NULL,       -- 浏览器侧写卡完成时间
         Op_User         VARCHAR(20)   NOT NULL,
         Op_Time         DATETIME      NOT NULL CONSTRAINT DF_BS_CardReaderOp_Time DEFAULT (GETDATE()),
         Client_IP       VARCHAR(50)   NULL,
@@ -3438,34 +3447,38 @@ IF OBJECT_ID('dbo.BS_CardReaderOp', 'U') IS NOT NULL
    AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BS_CardReaderOp_User' AND object_id = OBJECT_ID('dbo.BS_CardReaderOp'))
     CREATE INDEX IX_BS_CardReaderOp_User ON dbo.BS_CardReaderOp (Op_User, Op_Time DESC);
 GO
+
+/*---------- 17.2 读卡器参数（BS_SysConfig） ----------*/
 IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Card.Reader.Enabled')
     INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
-    VALUES ('Card.Reader.Enabled', '1', N'读卡器总开关：1 开启、0 关闭');
+    VALUES ('Card.Reader.Enabled', '1', N'读卡器总开关：1 开启、0 关闭（关闭后前端不显示读卡入口）');
 IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Card.Reader.VendorId')
     INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
-    VALUES ('Card.Reader.VendorId', '1155', N'读卡器 USB VID（十进制），1155 = 0x0483');
+    VALUES ('Card.Reader.VendorId', '1155', N'读卡器 USB VID，十进制；1155 = 0x0483');
 IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Card.Reader.ProductId')
     INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
-    VALUES ('Card.Reader.ProductId', '22416', N'读卡器 USB PID（十进制），22416 = 0x5790');
+    VALUES ('Card.Reader.ProductId', '22416', N'读卡器 USB PID，十进制；22416 = 0x5790');
 IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Card.Reader.CompCode')
     INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
-    VALUES ('Card.Reader.CompCode', '0', N'写入卡内的公司代码，0 表示不校验不写入');
+    VALUES ('Card.Reader.CompCode', '0', N'写入卡内的公司代码（12 扇区 0 块 9~12 字节），0 表示不校验不写入');
 IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Card.Reader.WritePersonName')
     INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
-    VALUES ('Card.Reader.WritePersonName', '1', N'发卡时是否写姓名（对应 CS gIsWritePersonName）');
+    VALUES ('Card.Reader.WritePersonName', '1', N'发卡时是否把姓名写入 13 扇区 0 块（对应 CS 的 gIsWritePersonName）');
 IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Card.Reader.UseSmallAccount')
     INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
-    VALUES ('Card.Reader.UseSmallAccount', '1', N'是否启用小账户扇区（11/14）');
+    VALUES ('Card.Reader.UseSmallAccount', '1', N'是否启用小账户扇区（11/14），0 对应 CS 的 gIsNoUseSmall');
 IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Card.Reader.RequireChecksum')
     INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
-    VALUES ('Card.Reader.RequireChecksum', '1', N'读卡时是否要求 12 扇区 0 块校验反自洽');
+    VALUES ('Card.Reader.RequireChecksum', '1', N'读卡时是否要求 12 扇区 0 块校验反自洽：1 要求（挡住非本系统卡）、0 不要求');
 IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Card.Reader.AckTimeoutMs')
     INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
     VALUES ('Card.Reader.AckTimeoutMs', '1500', N'单条读卡器命令等待应答超时（毫秒）');
 IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Card.Reader.CardTimeoutMs')
     INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
-    VALUES ('Card.Reader.CardTimeoutMs', '4000', N'寻卡总超时（毫秒）');
+    VALUES ('Card.Reader.CardTimeoutMs', '4000', N'寻卡总超时（毫秒），对应 CS 的 20 次 × 200ms 轮询');
 GO
+
+/*---------- 17.3 数据字典登记（可选，对象不存在时跳过） ----------*/
 IF OBJECT_ID('dbo.ST_Dictionary', 'U') IS NOT NULL
    AND NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BS_CardReaderOp')
     INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Is_SysCol, Remark)
@@ -3759,7 +3772,6 @@ IF OBJECT_ID('dbo.ST_Dictionary', 'U') IS NOT NULL
     VALUES ('BM_REPORT_STATUS', '报表任务状态', '4', '取消', 1, 'BS卡务中心结算与报表');
 GO
 
-
 /*==============================================================================
   第 19 节  CS 既有对象缺陷兼容修复
   原则：只放宽长度，不改语义、不改列名、不改列顺序、不动任何 CS 表结构。
@@ -3777,74 +3789,142 @@ IF OBJECT_ID('dbo.st_fn_PersonTransStat') IS NOT NULL
                 WHERE object_id = OBJECT_ID('dbo.st_fn_PersonTransStat')
                   AND name = 'Dept_Name' AND max_length < 100)
 BEGIN
-    EXEC(N'ALTER function dbo.st_fn_PersonTransStat
-(@PersonID int,
-@DateBgn DateTime,
-@DateEnd DateTime,
-@DeptNo varchar(50))
-returns @TranStat table(Person_ID INT,Person_No varchar(30),Person_Name varchar(50),Dept_ID int,Dept_No varchar(30),Dept_Name varchar(100),
-Bgn_Fund Money,Consume_Fund Money,Supply_Fund Money,Subsidy_Fund Money,Transfer_Fund Money,Take_Fund Money,End_Fund  Money)
-as
-Begin
-declare @TransTable table(Person_ID INT,Trans_Fund money,Trans_Type varchar(30),Trans_Time Datetime)
-if (@PersonID=-1)
-insert into @TranStat(Person_Id,Bgn_Fund,Consume_Fund,Supply_Fund,Subsidy_Fund,Transfer_Fund,Take_Fund,End_Fund) Select Person_ID,0,0,0,0,0,0,0 From ST_Person
-else
-insert into @TranStat(Person_Id,Bgn_Fund,Consume_Fund,Supply_Fund,Subsidy_Fund,Transfer_Fund,Take_Fund,End_Fund) Select Person_ID,0,0,0,0,0,0,0 From ST_Person where Person_ID=@PersonID
-if isnull(@DeptNo,'''')<>''''
-delete from @TranStat where Person_ID not in (select Person_ID from ST_Person sp inner join ST_Department sd on sp.Dept_ID=sd.Dept_ID where sd.Dept_No like @DeptNo+''%'' )
-insert into @TransTable(Person_ID,Trans_Fund,Trans_Type,Trans_Time)
-Select Person_ID,-1*Consume_Fund Trans_Fund,CAST(''消费'' as varchar(30)) Trans_Type,Consume_Time Trans_Time From XF_Consume where Consume_Time<= @DateEnd And Person_ID in (select Person_ID from @TranStat)
-Union All
-Select Person_ID,-1*Consume_Fund,''消费'',Consume_Time Trans_Time From XF_ConsumeHistory where Consume_Time<= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
---union all
---Select Person_ID,-1*Consume_Fund,''消费'',Consume_Time From XF_ConsumeTemp where Is_Commited=0 and Consume_Time<= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
-union all
-select Person_ID,Supply_Fund,''充值'',Supply_Date from ST_SupplyFund where Supply_Date<= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
-union all
-select Person_ID,Supply_Fund,''充值'',Supply_Date from ST_SupplyFundHistory where Supply_Date<= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
-union all
-select Person_ID,Subsidy_Fund,''补贴'',Subsidy_Date from ST_Subsidy  where Subsidy_Date<= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
-union all
-select Person_ID,Subsidy_Fund,''补贴'',Subsidy_Date from ST_SubsidyHistory  where Subsidy_Date<= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
-union all
-select Person_ID,-1*Transfer_Fund,''转帐'',Transfer_Date from ST_TransferAccount where Transfer_Date<= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
-union all
-select Person_ID,-1*Transfer_Fund,''转帐'',Transfer_Date from ST_TransferAccountHistory where Transfer_Date<= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
-union all
-select Person_ID,-1*Take_Fund,''取款'',Take_Date from ST_TakeFund where Take_Date <= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
-union all
-select Person_ID,-1*Take_Fund,''取款'',Take_Date from ST_TakeFundHistory where Take_Date <= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
-union all
-select Person_ID,-1*Back_Fund,''销卡退金额'',Del_Date from ST_DeleteCard where Del_Date <= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
-union all
-select Person_ID,-1*Back_Fund,''销卡退金额'',Del_Date from ST_DeleteCardHistory where Del_Date <= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
---更新交易汇总
-update @TranStat set Consume_Fund=t.Consume_Fund,Supply_Fund=t.Supply_Fund,Subsidy_Fund=t.Subsidy_Fund,
-Transfer_Fund=t.Transfer_Fund,Take_Fund=t.Take_Fund from @TranStat ts,
-(
-select sum(case when Trans_Type=''消费'' then Trans_Fund else 0 end) Consume_Fund,
-sum(case when Trans_Type=''充值'' then Trans_Fund else 0 end) Supply_Fund,
-sum(case when Trans_Type=''补贴'' then Trans_Fund else 0 end) Subsidy_Fund,
-sum(case when Trans_Type=''转帐'' then Trans_Fund else 0 end) Transfer_Fund,
-sum(case when Trans_Type=''取款'' then Trans_Fund else 0 end) Take_Fund,
-Person_ID
-from @TransTable where Trans_Time between @DateBgn and @DateEnd group by Person_ID
-) t where t.Person_ID=ts.Person_ID
---更新期初
-update @TranStat set Bgn_Fund=t.Bgn_Fund from @TranStat ts,
-(SELECT SUM(Trans_Fund) Bgn_Fund,Person_ID FROM @TransTable WHERE Trans_Time<@DateBgn GROUP BY Person_ID) t
-where t.Person_ID=ts.Person_ID
---更新期末
-update @TranStat set End_Fund=t.End_Fund from @TranStat ts,
-(SELECT SUM(Trans_Fund) End_Fund,Person_ID FROM @TransTable WHERE Trans_Time<= @DateEnd GROUP BY Person_ID) t
-where t.Person_ID=ts.Person_ID
---显示信息
-update @TranStat set Dept_ID=sd.Dept_ID,Dept_No=sd.Dept_No,Dept_Name=sd.Dept_Name,
-Person_No=sp.Person_No,Person_Name=sp.Person_Name
-from @TranStat ts,ST_Department sd,ST_Person sp
-where sp.Person_ID=ts.person_id and sd.Dept_ID=sp.Dept_ID
-return
+    EXEC(N'ALTER function dbo.st_fn_PersonTransStat
+
+(@PersonID int,
+
+@DateBgn DateTime,
+
+@DateEnd DateTime,
+
+@DeptNo varchar(50))
+
+returns @TranStat table(Person_ID INT,Person_No varchar(30),Person_Name varchar(50),Dept_ID int,Dept_No varchar(30),Dept_Name varchar(100),
+
+Bgn_Fund Money,Consume_Fund Money,Supply_Fund Money,Subsidy_Fund Money,Transfer_Fund Money,Take_Fund Money,End_Fund  Money)
+
+as
+
+Begin
+
+declare @TransTable table(Person_ID INT,Trans_Fund money,Trans_Type varchar(30),Trans_Time Datetime)
+
+if (@PersonID=-1)
+
+insert into @TranStat(Person_Id,Bgn_Fund,Consume_Fund,Supply_Fund,Subsidy_Fund,Transfer_Fund,Take_Fund,End_Fund) Select Person_ID,0,0,0,0,0,0,0 From ST_Person
+
+else
+
+insert into @TranStat(Person_Id,Bgn_Fund,Consume_Fund,Supply_Fund,Subsidy_Fund,Transfer_Fund,Take_Fund,End_Fund) Select Person_ID,0,0,0,0,0,0,0 From ST_Person where Person_ID=@PersonID
+
+if isnull(@DeptNo,'''')<>''''
+
+delete from @TranStat where Person_ID not in (select Person_ID from ST_Person sp inner join ST_Department sd on sp.Dept_ID=sd.Dept_ID where sd.Dept_No like @DeptNo+''%'' )
+
+insert into @TransTable(Person_ID,Trans_Fund,Trans_Type,Trans_Time)
+
+Select Person_ID,-1*Consume_Fund Trans_Fund,CAST(''消费'' as varchar(30)) Trans_Type,Consume_Time Trans_Time From XF_Consume where Consume_Time<= @DateEnd And Person_ID in (select Person_ID from @TranStat)
+
+Union All
+
+Select Person_ID,-1*Consume_Fund,''消费'',Consume_Time Trans_Time From XF_ConsumeHistory where Consume_Time<= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
+
+--union all
+
+--Select Person_ID,-1*Consume_Fund,''消费'',Consume_Time From XF_ConsumeTemp where Is_Commited=0 and Consume_Time<= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
+
+union all
+
+select Person_ID,Supply_Fund,''充值'',Supply_Date from ST_SupplyFund where Supply_Date<= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
+
+union all
+
+select Person_ID,Supply_Fund,''充值'',Supply_Date from ST_SupplyFundHistory where Supply_Date<= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
+
+union all
+
+select Person_ID,Subsidy_Fund,''补贴'',Subsidy_Date from ST_Subsidy  where Subsidy_Date<= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
+
+union all
+
+select Person_ID,Subsidy_Fund,''补贴'',Subsidy_Date from ST_SubsidyHistory  where Subsidy_Date<= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
+
+union all
+
+select Person_ID,-1*Transfer_Fund,''转帐'',Transfer_Date from ST_TransferAccount where Transfer_Date<= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
+
+union all
+
+select Person_ID,-1*Transfer_Fund,''转帐'',Transfer_Date from ST_TransferAccountHistory where Transfer_Date<= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
+
+union all
+
+select Person_ID,-1*Take_Fund,''取款'',Take_Date from ST_TakeFund where Take_Date <= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
+
+union all
+
+select Person_ID,-1*Take_Fund,''取款'',Take_Date from ST_TakeFundHistory where Take_Date <= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
+
+union all
+
+select Person_ID,-1*Back_Fund,''销卡退金额'',Del_Date from ST_DeleteCard where Del_Date <= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
+
+union all
+
+select Person_ID,-1*Back_Fund,''销卡退金额'',Del_Date from ST_DeleteCardHistory where Del_Date <= @DateEnd  And Person_ID in (select Person_ID from @TranStat)
+
+--更新交易汇总
+
+update @TranStat set Consume_Fund=t.Consume_Fund,Supply_Fund=t.Supply_Fund,Subsidy_Fund=t.Subsidy_Fund,
+
+Transfer_Fund=t.Transfer_Fund,Take_Fund=t.Take_Fund from @TranStat ts,
+
+(
+
+select sum(case when Trans_Type=''消费'' then Trans_Fund else 0 end) Consume_Fund,
+
+sum(case when Trans_Type=''充值'' then Trans_Fund else 0 end) Supply_Fund,
+
+sum(case when Trans_Type=''补贴'' then Trans_Fund else 0 end) Subsidy_Fund,
+
+sum(case when Trans_Type=''转帐'' then Trans_Fund else 0 end) Transfer_Fund,
+
+sum(case when Trans_Type=''取款'' then Trans_Fund else 0 end) Take_Fund,
+
+Person_ID
+
+from @TransTable where Trans_Time between @DateBgn and @DateEnd group by Person_ID
+
+) t where t.Person_ID=ts.Person_ID
+
+--更新期初
+
+update @TranStat set Bgn_Fund=t.Bgn_Fund from @TranStat ts,
+
+(SELECT SUM(Trans_Fund) Bgn_Fund,Person_ID FROM @TransTable WHERE Trans_Time<@DateBgn GROUP BY Person_ID) t
+
+where t.Person_ID=ts.Person_ID
+
+--更新期末
+
+update @TranStat set End_Fund=t.End_Fund from @TranStat ts,
+
+(SELECT SUM(Trans_Fund) End_Fund,Person_ID FROM @TransTable WHERE Trans_Time<= @DateEnd GROUP BY Person_ID) t
+
+where t.Person_ID=ts.Person_ID
+
+--显示信息
+
+update @TranStat set Dept_ID=sd.Dept_ID,Dept_No=sd.Dept_No,Dept_Name=sd.Dept_Name,
+
+Person_No=sp.Person_No,Person_Name=sp.Person_Name
+
+from @TranStat ts,ST_Department sd,ST_Person sp
+
+where sp.Person_ID=ts.person_id and sd.Dept_ID=sp.Dept_ID
+
+return
+
 END');
     PRINT N'[BS] st_fn_PersonTransStat.Dept_Name 已由 varchar(50) 放宽为 varchar(100)';
 END
@@ -4089,3 +4169,1559 @@ GO
 -- DROP INDEX IX_BS_MaintJob_Type_Time ON dbo.BS_MaintJob;
 -- DROP INDEX IX_BS_OperLog_Module_Time ON dbo.BS_OperLog;
 GO
+
+/*==============================================================================
+  第 21 节 消费管理 - 基础资料
+  依据：《人脸通BS系统-消费管理-基础资料详细设计文档》第四章至第十五章
+  原则：只增不删。复用 11 张 CS 基础主表、5 张折扣区间子表、3 张只读引用表；
+        新增 8 张 BS_ 表、16 个可空列、3 个只读视图、6 个索引、10 条菜单与 41 个权限码。
+  幂等：全部 OBJECT_ID / COL_LENGTH / NOT EXISTS 判断，不含 DROP / TRUNCATE / 数据删除。
+==============================================================================*/
+
+/*---------- 21.1 区域与食堂（场所）扩展表 ----------*/
+IF OBJECT_ID(N'dbo.BS_AreaExt', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_AreaExt
+    (
+        Area_No        varchar(12)  NOT NULL,
+        Level_Flag     tinyint      NOT NULL CONSTRAINT DF_BS_AreaExt_Level  DEFAULT (2),
+        Cost_Center    varchar(20)  NULL,
+        Update_User    varchar(20)  NULL,
+        Update_Time    datetime     NULL,
+        CONSTRAINT PK_BS_AreaExt PRIMARY KEY CLUSTERED (Area_No ASC),
+        CONSTRAINT CK_BS_AreaExt_Level CHECK (Level_Flag IN (1, 2))
+    );
+END
+GO
+/* Level_Flag 为 1 时 Area_No 存区域编号，为 2 时存食堂（场所）编号，一张表承载两级扩展 */
+/* 兼容现场已存在的旧结构表：缺列则补（幂等），避免后续索引/接口引用不存在列 */
+IF OBJECT_ID(N'dbo.BS_AreaExt', N'U') IS NOT NULL
+BEGIN
+    IF COL_LENGTH('dbo.BS_AreaExt','Level_Flag') IS NULL
+        ALTER TABLE dbo.BS_AreaExt ADD Level_Flag tinyint NOT NULL CONSTRAINT DF_BS_AreaExt_Fix_Level DEFAULT (2);
+    IF COL_LENGTH('dbo.BS_AreaExt','Cost_Center') IS NULL
+        ALTER TABLE dbo.BS_AreaExt ADD Cost_Center varchar(20) NULL;
+    IF COL_LENGTH('dbo.BS_AreaExt','Update_User') IS NULL
+        ALTER TABLE dbo.BS_AreaExt ADD Update_User varchar(20) NULL;
+    IF COL_LENGTH('dbo.BS_AreaExt','Update_Time') IS NULL
+        ALTER TABLE dbo.BS_AreaExt ADD Update_Time datetime NULL;
+END
+GO
+
+/*---------- 21.2 菜品与商品扩展表 ----------*/
+IF OBJECT_ID(N'dbo.BS_WareExt', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_WareExt
+    (
+        Ware_ID        int           NOT NULL,
+        System_No      varchar(10)   NOT NULL,
+        Is_Py_Locked   bit           NOT NULL CONSTRAINT DF_BS_WareExt_PyLock DEFAULT (0),
+        Alias_Name     varchar(50)   NULL,
+        Pack_Size      decimal(10,3) NULL,
+        Update_User    varchar(20)   NULL,
+        Update_Time    datetime      NULL,
+        CONSTRAINT PK_BS_WareExt PRIMARY KEY CLUSTERED (Ware_ID ASC, System_No ASC)
+    );
+END
+GO
+
+/*---------- 21.3 终端扩展表 ----------*/
+IF OBJECT_ID(N'dbo.BS_MocExt', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_MocExt
+    (
+        MOC_No          varchar(6)   NOT NULL,
+        Is_Enabled      bit          NOT NULL CONSTRAINT DF_BS_MocExt_Enabled DEFAULT (1),
+        Online_Status   tinyint      NOT NULL CONSTRAINT DF_BS_MocExt_Online  DEFAULT (0),
+        Last_Heartbeat  datetime     NULL,
+        Fw_Version      varchar(30)  NULL,
+        Face_Capacity   int          NULL,
+        Face_Count      int          NULL,
+        Sync_Policy     tinyint      NOT NULL CONSTRAINT DF_BS_MocExt_Policy  DEFAULT (0),
+        Sync_Interval   int          NULL,
+        Sync_Lock       tinyint      NOT NULL CONSTRAINT DF_BS_MocExt_Lock    DEFAULT (0),
+        BS_Remark       varchar(200) NULL,
+        Update_User     varchar(20)  NULL,
+        Update_Time     datetime     NULL,
+        CONSTRAINT PK_BS_MocExt PRIMARY KEY CLUSTERED (MOC_No ASC),
+        CONSTRAINT CK_BS_MocExt_Online CHECK (Online_Status IN (0, 1, 2)),
+        CONSTRAINT CK_BS_MocExt_Policy CHECK (Sync_Policy IN (0, 1, 2))
+    );
+END
+GO
+/* Sync_Lock：0 空闲、1 人员下发中、2 参数下发中，仅用于并发控制，不进入页面字段 */
+
+/*---------- 21.4 餐别消费模式扩展表 ----------*/
+IF OBJECT_ID(N'dbo.BS_MocModeExt', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_MocModeExt
+    (
+        ID_KEY         bigint       NOT NULL,
+        Discount_Rate  tinyint      NULL,
+        Limit_Times    int          NULL,
+        Limit_Fund     money        NULL,
+        Update_User    varchar(20)  NULL,
+        Update_Time    datetime     NULL,
+        CONSTRAINT PK_BS_MocModeExt PRIMARY KEY CLUSTERED (ID_KEY ASC),
+        CONSTRAINT CK_BS_MocModeExt_Rate CHECK (Discount_Rate IS NULL OR Discount_Rate BETWEEN 0 AND 100)
+    );
+END
+GO
+
+/*---------- 21.5 基础资料变更留痕表 ----------*/
+IF OBJECT_ID(N'dbo.BS_ConsumeBasicLog', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_ConsumeBasicLog
+    (
+        Log_ID        bigint IDENTITY(1,1) NOT NULL,
+        Resource_Type varchar(50)  NOT NULL CONSTRAINT DF_BS_CBasicLog_ResourceType DEFAULT (''),
+        Table_Name    varchar(50)  NOT NULL,
+        Key_Value     varchar(100) NOT NULL,
+        Action_Type   varchar(10)  NOT NULL,
+        Field_Name    varchar(50)  NULL,
+        Before_Value  nvarchar(400) NULL,
+        After_Value   nvarchar(400) NULL,
+        Operator      varchar(20)  NULL,
+        Oper_Time     datetime     NOT NULL CONSTRAINT DF_BS_CBasicLog_Time DEFAULT (getdate()),
+        Client_Ip     varchar(40)  NULL,
+        Remark        nvarchar(200) NULL,
+        CONSTRAINT PK_BS_ConsumeBasicLog PRIMARY KEY CLUSTERED (Log_ID ASC),
+        CONSTRAINT CK_BS_CBasicLog_Action CHECK (Action_Type IN ('CREATE','UPDATE','DELETE','STATUS','IMPORT','SYNC'))
+    );
+END
+GO
+/* 兼容现场已存在的旧结构表：缺列则补（幂等），避免后续索引/接口引用不存在列 */
+IF OBJECT_ID(N'dbo.BS_ConsumeBasicLog', N'U') IS NOT NULL
+BEGIN
+    IF COL_LENGTH('dbo.BS_ConsumeBasicLog','Resource_Type') IS NULL
+        ALTER TABLE dbo.BS_ConsumeBasicLog ADD Resource_Type varchar(50) NOT NULL CONSTRAINT DF_BS_CBasicLog_ResourceType DEFAULT ('');
+    IF COL_LENGTH('dbo.BS_ConsumeBasicLog','Table_Name') IS NULL
+        ALTER TABLE dbo.BS_ConsumeBasicLog ADD Table_Name varchar(50) NOT NULL CONSTRAINT DF_BS_CBasicLog_Fix_Table DEFAULT ('');
+    IF COL_LENGTH('dbo.BS_ConsumeBasicLog','Key_Value') IS NULL
+        ALTER TABLE dbo.BS_ConsumeBasicLog ADD Key_Value varchar(100) NOT NULL CONSTRAINT DF_BS_CBasicLog_Fix_Key DEFAULT ('');
+    IF COL_LENGTH('dbo.BS_ConsumeBasicLog','Action_Type') IS NULL
+        ALTER TABLE dbo.BS_ConsumeBasicLog ADD Action_Type varchar(10) NOT NULL CONSTRAINT DF_BS_CBasicLog_Fix_Action DEFAULT ('UPDATE');
+    IF COL_LENGTH('dbo.BS_ConsumeBasicLog','Field_Name') IS NULL
+        ALTER TABLE dbo.BS_ConsumeBasicLog ADD Field_Name varchar(50) NULL;
+    IF COL_LENGTH('dbo.BS_ConsumeBasicLog','Before_Value') IS NULL
+        ALTER TABLE dbo.BS_ConsumeBasicLog ADD Before_Value nvarchar(400) NULL;
+    IF COL_LENGTH('dbo.BS_ConsumeBasicLog','After_Value') IS NULL
+        ALTER TABLE dbo.BS_ConsumeBasicLog ADD After_Value nvarchar(400) NULL;
+    IF COL_LENGTH('dbo.BS_ConsumeBasicLog','Operator') IS NULL
+        ALTER TABLE dbo.BS_ConsumeBasicLog ADD Operator varchar(20) NULL;
+    IF COL_LENGTH('dbo.BS_ConsumeBasicLog','Oper_Time') IS NULL
+        ALTER TABLE dbo.BS_ConsumeBasicLog ADD Oper_Time datetime NOT NULL CONSTRAINT DF_BS_CBasicLog_Fix_Time DEFAULT (getdate());
+    IF COL_LENGTH('dbo.BS_ConsumeBasicLog','Client_Ip') IS NULL
+        ALTER TABLE dbo.BS_ConsumeBasicLog ADD Client_Ip varchar(40) NULL;
+    IF COL_LENGTH('dbo.BS_ConsumeBasicLog','Remark') IS NULL
+        ALTER TABLE dbo.BS_ConsumeBasicLog ADD Remark nvarchar(200) NULL;
+END
+GO
+
+/* 兼容现场旧表：所有 NOT NULL 且无默认值的列补 DEFAULT，避免 INSERT 报 515（Resource_Type 等） */
+IF OBJECT_ID(N'dbo.BS_ConsumeBasicLog', N'U') IS NOT NULL
+BEGIN
+    DECLARE @cblSql nvarchar(max) = N'';
+    SELECT @cblSql = @cblSql
+        + N'ALTER TABLE dbo.BS_ConsumeBasicLog ADD CONSTRAINT '
+        + QUOTENAME(N'DF_BS_CBasicLog_' + c.name + N'_Fix')
+        + N' DEFAULT (' + CASE WHEN t.name = 'uniqueidentifier' THEN N'NEWID()' ELSE N'''''' END + N') FOR '
+        + QUOTENAME(c.name) + N';'
+    FROM sys.columns c
+    JOIN sys.types t ON c.user_type_id = t.user_type_id
+    WHERE c.object_id = OBJECT_ID(N'dbo.BS_ConsumeBasicLog')
+      AND c.is_nullable = 0
+      AND c.is_identity = 0
+      AND c.is_computed = 0
+      AND t.name NOT IN ('timestamp', 'rowversion')
+      AND NOT EXISTS (
+          SELECT 1 FROM sys.default_constraints dc
+          WHERE dc.parent_object_id = c.object_id AND dc.parent_column_id = c.column_id)
+      AND NOT EXISTS (
+          SELECT 1 FROM sys.default_constraints dc
+          WHERE dc.name = N'DF_BS_CBasicLog_' + c.name + N'_Fix');
+    IF LEN(@cblSql) > 0 EXEC sp_executesql @cblSql;
+END
+GO
+
+/*---------- 21.6 下发任务表 ----------*/
+IF OBJECT_ID(N'dbo.BS_TerminalSyncTask', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_TerminalSyncTask
+    (
+        Task_No       varchar(30)  NOT NULL,
+        Sync_Type     varchar(20)  NOT NULL,
+        Source_Table  varchar(50)  NULL,
+        Source_Key    varchar(100) NULL,
+        Moc_Total     int          NOT NULL CONSTRAINT DF_BS_TST_Task_MocTotal DEFAULT (0),
+        Success_Count int          NOT NULL CONSTRAINT DF_BS_TST_Task_Succ DEFAULT (0),
+        Fail_Count    int          NOT NULL CONSTRAINT DF_BS_TST_Task_Fail DEFAULT (0),
+        Status        tinyint      NOT NULL CONSTRAINT DF_BS_TST_Task_Status DEFAULT (0),
+        Create_User   varchar(20)  NULL,
+        Create_Time   datetime     NOT NULL CONSTRAINT DF_BS_TST_Task_Create DEFAULT (getdate()),
+        Finish_Time   datetime     NULL,
+        Remark        nvarchar(200) NULL,
+        CONSTRAINT PK_BS_TerminalSyncTask PRIMARY KEY CLUSTERED (Task_No ASC),
+        CONSTRAINT CK_BS_TST_Task_Status CHECK (Status IN (0,1,2,3,4,5))
+    );
+END
+GO
+/* 兼容现场已存在的旧结构表：缺列则补（幂等），避免后续索引/接口引用不存在列 */
+IF OBJECT_ID(N'dbo.BS_TerminalSyncTask', N'U') IS NOT NULL
+BEGIN
+    IF COL_LENGTH('dbo.BS_TerminalSyncTask','Task_No') IS NULL
+        ALTER TABLE dbo.BS_TerminalSyncTask ADD Task_No varchar(30) NOT NULL CONSTRAINT DF_BS_TST_Fix_TaskNo DEFAULT ('');
+    IF COL_LENGTH('dbo.BS_TerminalSyncTask','Sync_Type') IS NULL
+        ALTER TABLE dbo.BS_TerminalSyncTask ADD Sync_Type varchar(20) NOT NULL CONSTRAINT DF_BS_TST_Fix_SyncType DEFAULT ('');
+    IF COL_LENGTH('dbo.BS_TerminalSyncTask','Source_Table') IS NULL
+        ALTER TABLE dbo.BS_TerminalSyncTask ADD Source_Table varchar(50) NULL;
+    IF COL_LENGTH('dbo.BS_TerminalSyncTask','Source_Key') IS NULL
+        ALTER TABLE dbo.BS_TerminalSyncTask ADD Source_Key varchar(100) NULL;
+    IF COL_LENGTH('dbo.BS_TerminalSyncTask','Moc_Total') IS NULL
+        ALTER TABLE dbo.BS_TerminalSyncTask ADD Moc_Total int NOT NULL CONSTRAINT DF_BS_TST_Fix_MocTotal DEFAULT (0);
+    IF COL_LENGTH('dbo.BS_TerminalSyncTask','Success_Count') IS NULL
+        ALTER TABLE dbo.BS_TerminalSyncTask ADD Success_Count int NOT NULL CONSTRAINT DF_BS_TST_Fix_Succ DEFAULT (0);
+    IF COL_LENGTH('dbo.BS_TerminalSyncTask','Fail_Count') IS NULL
+        ALTER TABLE dbo.BS_TerminalSyncTask ADD Fail_Count int NOT NULL CONSTRAINT DF_BS_TST_Fix_Fail DEFAULT (0);
+    IF COL_LENGTH('dbo.BS_TerminalSyncTask','Status') IS NULL
+        ALTER TABLE dbo.BS_TerminalSyncTask ADD Status tinyint NOT NULL CONSTRAINT DF_BS_TST_Fix_Status DEFAULT (0);
+    IF COL_LENGTH('dbo.BS_TerminalSyncTask','Create_User') IS NULL
+        ALTER TABLE dbo.BS_TerminalSyncTask ADD Create_User varchar(20) NULL;
+    IF COL_LENGTH('dbo.BS_TerminalSyncTask','Create_Time') IS NULL
+        ALTER TABLE dbo.BS_TerminalSyncTask ADD Create_Time datetime NOT NULL CONSTRAINT DF_BS_TST_Fix_Create DEFAULT (getdate());
+    IF COL_LENGTH('dbo.BS_TerminalSyncTask','Finish_Time') IS NULL
+        ALTER TABLE dbo.BS_TerminalSyncTask ADD Finish_Time datetime NULL;
+    IF COL_LENGTH('dbo.BS_TerminalSyncTask','Remark') IS NULL
+        ALTER TABLE dbo.BS_TerminalSyncTask ADD Remark nvarchar(200) NULL;
+END
+GO
+
+/*---------- 21.7 下发明细表 ----------*/
+IF OBJECT_ID(N'dbo.BS_TerminalSyncItem', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_TerminalSyncItem
+    (
+        Item_ID       bigint IDENTITY(1,1) NOT NULL,
+        Task_No       varchar(30)  NOT NULL,
+        MOC_No        varchar(6)   NOT NULL,
+        Status        tinyint      NOT NULL CONSTRAINT DF_BS_TSI_Status DEFAULT (0),
+        Retry_Count   tinyint      NOT NULL CONSTRAINT DF_BS_TSI_Retry  DEFAULT (0),
+        Start_Time    datetime     NULL,
+        Finish_Time   datetime     NULL,
+        Cost_Ms       int          NULL,
+        Error_Code    varchar(30)  NULL,
+        Error_Msg     nvarchar(300) NULL,
+        CONSTRAINT PK_BS_TerminalSyncItem PRIMARY KEY CLUSTERED (Item_ID ASC),
+        CONSTRAINT CK_BS_TSI_Status CHECK (Status IN (0,1,2,3,4,5))
+    );
+END
+GO
+/* 兼容现场已存在的旧结构表：缺列则补（幂等），Task_No 为索引与接口必需列 */
+IF OBJECT_ID(N'dbo.BS_TerminalSyncItem', N'U') IS NOT NULL
+BEGIN
+    IF COL_LENGTH('dbo.BS_TerminalSyncItem','Task_No') IS NULL
+        ALTER TABLE dbo.BS_TerminalSyncItem ADD Task_No varchar(30) NOT NULL CONSTRAINT DF_BS_TSI_Fix_TaskNo DEFAULT ('');
+    IF COL_LENGTH('dbo.BS_TerminalSyncItem','MOC_No') IS NULL
+        ALTER TABLE dbo.BS_TerminalSyncItem ADD MOC_No varchar(6) NOT NULL CONSTRAINT DF_BS_TSI_Fix_MocNo DEFAULT ('');
+    IF COL_LENGTH('dbo.BS_TerminalSyncItem','Status') IS NULL
+        ALTER TABLE dbo.BS_TerminalSyncItem ADD Status tinyint NOT NULL CONSTRAINT DF_BS_TSI_Fix_Status DEFAULT (0);
+    IF COL_LENGTH('dbo.BS_TerminalSyncItem','Retry_Count') IS NULL
+        ALTER TABLE dbo.BS_TerminalSyncItem ADD Retry_Count tinyint NOT NULL CONSTRAINT DF_BS_TSI_Fix_Retry DEFAULT (0);
+    IF COL_LENGTH('dbo.BS_TerminalSyncItem','Start_Time') IS NULL
+        ALTER TABLE dbo.BS_TerminalSyncItem ADD Start_Time datetime NULL;
+    IF COL_LENGTH('dbo.BS_TerminalSyncItem','Finish_Time') IS NULL
+        ALTER TABLE dbo.BS_TerminalSyncItem ADD Finish_Time datetime NULL;
+    IF COL_LENGTH('dbo.BS_TerminalSyncItem','Cost_Ms') IS NULL
+        ALTER TABLE dbo.BS_TerminalSyncItem ADD Cost_Ms int NULL;
+    IF COL_LENGTH('dbo.BS_TerminalSyncItem','Error_Code') IS NULL
+        ALTER TABLE dbo.BS_TerminalSyncItem ADD Error_Code varchar(30) NULL;
+    IF COL_LENGTH('dbo.BS_TerminalSyncItem','Error_Msg') IS NULL
+        ALTER TABLE dbo.BS_TerminalSyncItem ADD Error_Msg nvarchar(300) NULL;
+END
+GO
+/* 两表状态机一致：0 待下发、1 下发中、2 成功、3 失败、4 取消、5 待人工 */
+
+/*---------- 21.8 生物识别下发批次表 ----------*/
+IF OBJECT_ID(N'dbo.BS_BioSyncLog', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_BioSyncLog
+    (
+        Log_ID        bigint IDENTITY(1,1) NOT NULL,
+        MOC_No        varchar(6)   NOT NULL,
+        Batch_No      varchar(30)  NOT NULL,
+        Op_Type       tinyint      NOT NULL,
+        Person_Total  int          NOT NULL CONSTRAINT DF_BS_BioLog_Total DEFAULT (0),
+        Success_Count int          NOT NULL CONSTRAINT DF_BS_BioLog_Succ  DEFAULT (0),
+        Fail_Count    int          NOT NULL CONSTRAINT DF_BS_BioLog_Fail  DEFAULT (0),
+        Start_Time    datetime     NOT NULL CONSTRAINT DF_BS_BioLog_Start DEFAULT (getdate()),
+        End_Time      datetime     NULL,
+        Detail        nvarchar(max) NULL,
+        Operator      varchar(20)  NULL,
+        CONSTRAINT PK_BS_BioSyncLog PRIMARY KEY CLUSTERED (Log_ID ASC),
+        CONSTRAINT CK_BS_BioLog_OpType CHECK (Op_Type IN (1,2,3,4))
+    );
+END
+GO
+/* 兼容现场已存在的旧结构表：缺列则补（幂等），避免后续索引/接口引用不存在列 */
+IF OBJECT_ID(N'dbo.BS_BioSyncLog', N'U') IS NOT NULL
+BEGIN
+    IF COL_LENGTH('dbo.BS_BioSyncLog','MOC_No') IS NULL
+        ALTER TABLE dbo.BS_BioSyncLog ADD MOC_No varchar(6) NOT NULL CONSTRAINT DF_BS_BioLog_Fix_Moc DEFAULT ('');
+    IF COL_LENGTH('dbo.BS_BioSyncLog','Batch_No') IS NULL
+        ALTER TABLE dbo.BS_BioSyncLog ADD Batch_No varchar(30) NOT NULL CONSTRAINT DF_BS_BioLog_Fix_Batch DEFAULT ('');
+    IF COL_LENGTH('dbo.BS_BioSyncLog','Op_Type') IS NULL
+        ALTER TABLE dbo.BS_BioSyncLog ADD Op_Type tinyint NOT NULL CONSTRAINT DF_BS_BioLog_Fix_OpType DEFAULT (1);
+    IF COL_LENGTH('dbo.BS_BioSyncLog','Person_Total') IS NULL
+        ALTER TABLE dbo.BS_BioSyncLog ADD Person_Total int NOT NULL CONSTRAINT DF_BS_BioLog_Fix_Total DEFAULT (0);
+    IF COL_LENGTH('dbo.BS_BioSyncLog','Success_Count') IS NULL
+        ALTER TABLE dbo.BS_BioSyncLog ADD Success_Count int NOT NULL CONSTRAINT DF_BS_BioLog_Fix_Succ DEFAULT (0);
+    IF COL_LENGTH('dbo.BS_BioSyncLog','Fail_Count') IS NULL
+        ALTER TABLE dbo.BS_BioSyncLog ADD Fail_Count int NOT NULL CONSTRAINT DF_BS_BioLog_Fix_Fail DEFAULT (0);
+    IF COL_LENGTH('dbo.BS_BioSyncLog','Start_Time') IS NULL
+        ALTER TABLE dbo.BS_BioSyncLog ADD Start_Time datetime NOT NULL CONSTRAINT DF_BS_BioLog_Fix_Start DEFAULT (getdate());
+    IF COL_LENGTH('dbo.BS_BioSyncLog','End_Time') IS NULL
+        ALTER TABLE dbo.BS_BioSyncLog ADD End_Time datetime NULL;
+    IF COL_LENGTH('dbo.BS_BioSyncLog','Detail') IS NULL
+        ALTER TABLE dbo.BS_BioSyncLog ADD Detail nvarchar(max) NULL;
+    IF COL_LENGTH('dbo.BS_BioSyncLog','Operator') IS NULL
+        ALTER TABLE dbo.BS_BioSyncLog ADD Operator varchar(20) NULL;
+END
+GO
+
+/*---------- 21.9 新增列（全部可空或带默认值，WITH VALUES 保证历史行立即生效） ----------*/
+-- XF_Section：区域启停与排序
+IF COL_LENGTH('dbo.XF_Section','BS_Is_Enable') IS NULL
+    ALTER TABLE dbo.XF_Section ADD BS_Is_Enable bit NULL
+        CONSTRAINT DF_XF_Section_Enable DEFAULT (1) WITH VALUES;
+IF COL_LENGTH('dbo.XF_Section','BS_Sort_No') IS NULL
+    ALTER TABLE dbo.XF_Section ADD BS_Sort_No int NULL
+        CONSTRAINT DF_XF_Section_Sort DEFAULT (0) WITH VALUES;
+
+-- XF_Area：食堂（场所）启停、排序、负责人与电话
+IF COL_LENGTH('dbo.XF_Area','BS_Is_Enable') IS NULL
+    ALTER TABLE dbo.XF_Area ADD BS_Is_Enable bit NULL
+        CONSTRAINT DF_XF_Area_Enable DEFAULT (1) WITH VALUES;
+IF COL_LENGTH('dbo.XF_Area','BS_Sort_No') IS NULL
+    ALTER TABLE dbo.XF_Area ADD BS_Sort_No int NULL
+        CONSTRAINT DF_XF_Area_Sort DEFAULT (0) WITH VALUES;
+IF COL_LENGTH('dbo.XF_Area','BS_Manager') IS NULL
+    ALTER TABLE dbo.XF_Area ADD BS_Manager varchar(20) NULL;
+IF COL_LENGTH('dbo.XF_Area','BS_Tel') IS NULL
+    ALTER TABLE dbo.XF_Area ADD BS_Tel varchar(35) NULL;
+
+-- SF_Repast：餐别启停与排序
+IF COL_LENGTH('dbo.SF_Repast','BS_Is_Enable') IS NULL
+    ALTER TABLE dbo.SF_Repast ADD BS_Is_Enable bit NULL
+        CONSTRAINT DF_SF_Repast_Enable DEFAULT (1) WITH VALUES;
+IF COL_LENGTH('dbo.SF_Repast','BS_Sort_No') IS NULL
+    ALTER TABLE dbo.SF_Repast ADD BS_Sort_No int NULL
+        CONSTRAINT DF_SF_Repast_Sort DEFAULT (0) WITH VALUES;
+
+-- XF_WareInfo：菜品/商品启停、排序、修改时间与图片时间
+IF COL_LENGTH('dbo.XF_WareInfo','BS_Is_Enable') IS NULL
+    ALTER TABLE dbo.XF_WareInfo ADD BS_Is_Enable bit NULL
+        CONSTRAINT DF_XF_WareInfo_Enable DEFAULT (1) WITH VALUES;
+IF COL_LENGTH('dbo.XF_WareInfo','BS_Sort_No') IS NULL
+    ALTER TABLE dbo.XF_WareInfo ADD BS_Sort_No int NULL
+        CONSTRAINT DF_XF_WareInfo_Sort DEFAULT (0) WITH VALUES;
+IF COL_LENGTH('dbo.XF_WareInfo','BS_Update_Time') IS NULL
+    ALTER TABLE dbo.XF_WareInfo ADD BS_Update_Time datetime NULL;
+IF COL_LENGTH('dbo.XF_WareInfo','BS_Photo_Time') IS NULL
+    ALTER TABLE dbo.XF_WareInfo ADD BS_Photo_Time datetime NULL;
+
+-- XF_WareType：类别启停与排序
+IF COL_LENGTH('dbo.XF_WareType','BS_Is_Enable') IS NULL
+    ALTER TABLE dbo.XF_WareType ADD BS_Is_Enable bit NULL
+        CONSTRAINT DF_XF_WareType_Enable DEFAULT (1) WITH VALUES;
+IF COL_LENGTH('dbo.XF_WareType','BS_Sort_No') IS NULL
+    ALTER TABLE dbo.XF_WareType ADD BS_Sort_No int NULL
+        CONSTRAINT DF_XF_WareType_Sort DEFAULT (0) WITH VALUES;
+
+-- LH_DiscountKind：打折方案启停
+IF COL_LENGTH('dbo.LH_DiscountKind','BS_Is_Enable') IS NULL
+    ALTER TABLE dbo.LH_DiscountKind ADD BS_Is_Enable bit NULL
+        CONSTRAINT DF_LH_DiscountKind_Enable DEFAULT (1) WITH VALUES;
+
+/*---------- XF_WareInWeek 食堂维度统一到 Area_No ----------
+   背景：历史版本曾新增 BS_Area_No 承载食堂维度，而微信订餐端读取的是 Area_No，
+   导致后台按食堂配置的菜谱在点餐端不可见。两列同为 varchar(12) 且口径一致，
+   现统一为 Area_No：先把 BS_Area_No 的有值数据迁入 Area_No（仅在 Area_No 为空时写入，
+   不覆盖已有值），再物理删除 BS_Area_No。可重复执行。
+   注意：部分现场库从来没有 BS_Area_No 列，静态 SQL 会在编译期直接报“列名 BS_Area_No 无效”，
+   因此 ADD/UPDATE/DROP 全部放进动态 SQL，只有列确实存在时才编译执行。 */
+IF COL_LENGTH('dbo.XF_WareInWeek','Area_No') IS NULL
+    EXEC sp_executesql N'ALTER TABLE dbo.XF_WareInWeek ADD Area_No varchar(12) NULL;';
+IF COL_LENGTH('dbo.XF_WareInWeek','BS_Area_No') IS NOT NULL
+BEGIN
+    EXEC sp_executesql N'
+        UPDATE dbo.XF_WareInWeek
+           SET Area_No = BS_Area_No
+         WHERE (Area_No IS NULL OR LEN(LTRIM(RTRIM(Area_No))) = 0)
+           AND BS_Area_No IS NOT NULL AND LEN(LTRIM(RTRIM(BS_Area_No))) > 0;
+        ALTER TABLE dbo.XF_WareInWeek DROP COLUMN BS_Area_No;
+    ';
+END
+GO
+/* 实施核对：SELECT COUNT(1) FROM dbo.XF_Section WHERE BS_Is_Enable IS NULL 应为 0，
+   XF_Area / SF_Repast / XF_WareInfo / XF_WareType / LH_DiscountKind 同理 */
+
+/*---------- 21.10 拼音码函数（对齐 CS 的 ChnToPY，取首字母供检索） ----------*/
+/* 逐个汉字取首字母：以汉字为界按 Chinese_PRC 排序规则比较，字母数字原样保留。
+   与 CS 的 UConverionPy 同一思路，覆盖一二级汉字，个别多音字可能与 CS 不同，
+   仅作检索码使用，不影响业务口径。 */
+IF OBJECT_ID(N'dbo.BS_PyInitial', N'FN') IS NULL
+EXEC(N'CREATE FUNCTION dbo.BS_PyInitial(@ch NCHAR(1)) RETURNS CHAR(1)
+AS
+BEGIN
+    IF @ch IS NULL RETURN ''''
+    IF N''阿'' > @ch RETURN UPPER(@ch)
+    RETURN CASE
+        WHEN @ch < N''八'' THEN ''A''
+        WHEN @ch < N''嚓'' THEN ''B''
+        WHEN @ch < N''搭'' THEN ''C''
+        WHEN @ch < N''蛾'' THEN ''D''
+        WHEN @ch < N''发'' THEN ''E''
+        WHEN @ch < N''噶'' THEN ''F''
+        WHEN @ch < N''哈'' THEN ''G''
+        WHEN @ch < N''击'' THEN ''H''
+        WHEN @ch < N''喀'' THEN ''J''
+        WHEN @ch < N''垃'' THEN ''K''
+        WHEN @ch < N''妈'' THEN ''L''
+        WHEN @ch < N''拿'' THEN ''M''
+        WHEN @ch < N''哦'' THEN ''N''
+        WHEN @ch < N''啪'' THEN ''O''
+        WHEN @ch < N''期'' THEN ''P''
+        WHEN @ch < N''然'' THEN ''Q''
+        WHEN @ch < N''撒'' THEN ''R''
+        WHEN @ch < N''塌'' THEN ''S''
+        WHEN @ch < N''挖'' THEN ''T''
+        WHEN @ch < N''昔'' THEN ''W''
+        WHEN @ch < N''压'' THEN ''X''
+        WHEN @ch < N''匝'' THEN ''Y''
+        ELSE ''Z''
+    END
+END');
+GO
+
+IF OBJECT_ID(N'dbo.BS_ChnToPY', N'FN') IS NULL
+EXEC(N'CREATE FUNCTION dbo.BS_ChnToPY(@text NVARCHAR(100)) RETURNS VARCHAR(30)
+AS
+BEGIN
+    DECLARE @i INT = 1, @n INT, @result VARCHAR(30) = '''';
+    IF @text IS NULL RETURN NULL
+    SET @n = LEN(@text)
+    WHILE @i <= @n AND LEN(@result) < 30
+    BEGIN
+        SET @result = @result + dbo.BS_PyInitial(SUBSTRING(@text, @i, 1))
+        SET @i = @i + 1
+    END
+    RETURN @result
+END');
+GO
+
+/*---------- 21.11 只读视图（减少列表页联表次数） ----------*/
+IF OBJECT_ID(N'dbo.V_BS_WareWithType', N'V') IS NULL
+EXEC(N'CREATE VIEW dbo.V_BS_WareWithType AS
+    SELECT w.Ware_ID, w.System_No, w.Ware_No, w.Ware_Name, w.Ware_Price,
+           w.Ware_Discount, w.Ware_Unit, w.Ware_Type, w.Ware_Bar_Code,
+           t.Type_Name, e.Is_Py_Locked, e.Alias_Name,
+           w.BS_Is_Enable, w.BS_Sort_No, w.BS_Update_Time
+      FROM dbo.XF_WareInfo w
+      LEFT JOIN dbo.XF_WareType t ON t.Type_No = w.Ware_Type
+      LEFT JOIN dbo.BS_WareExt  e ON e.Ware_ID = w.Ware_ID AND e.System_No = w.System_No');
+GO
+
+IF OBJECT_ID(N'dbo.V_BS_MocWithArea', N'V') IS NULL
+EXEC(N'CREATE VIEW dbo.V_BS_MocWithArea AS
+    SELECT m.MOC_No, m.MOC_Name, m.System_No, m.Area_No, a.Area_Name, s.Sect_No, s.Sect_Name,
+           m.KQ_UseType, m.KQ_MocType, m.IP_Addr, m.Addr485, m.Consume_Mode, m.Key_Type,
+           m.Discount_Kind, m.Download_Status, m.Download_Time,
+           x.Is_Enabled, x.Online_Status, x.Last_Heartbeat, x.Fw_Version, x.Face_Count, x.Face_Capacity
+      FROM dbo.ST_MOC m
+      LEFT JOIN dbo.XF_Area a ON a.Area_No = m.Area_No
+      LEFT JOIN dbo.XF_Section s ON s.Sect_No = a.Sect_No
+      LEFT JOIN dbo.BS_MocExt x ON x.MOC_No = m.MOC_No');
+GO
+
+IF OBJECT_ID(N'dbo.V_BS_AreaTree', N'V') IS NULL
+EXEC(N'CREATE VIEW dbo.V_BS_AreaTree AS
+    SELECT 1 AS Level_Flag, Sect_No AS Code, Sect_Name AS Name, CAST(NULL AS varchar(4)) AS Parent_Code
+      FROM dbo.XF_Section
+    UNION ALL
+    SELECT 2, Area_No, Area_Name, Sect_No FROM dbo.XF_Area');
+GO
+
+/*---------- 21.12 索引（只建在新增表与可判定的查询路径上，不改 CS 既有索引） ----------*/
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BS_TSI_Status_Moc' AND object_id = OBJECT_ID('dbo.BS_TerminalSyncItem'))
+   AND COL_LENGTH('dbo.BS_TerminalSyncItem','Task_No') IS NOT NULL
+   AND COL_LENGTH('dbo.BS_TerminalSyncItem','MOC_No') IS NOT NULL
+   AND COL_LENGTH('dbo.BS_TerminalSyncItem','Status') IS NOT NULL
+    CREATE INDEX IX_BS_TSI_Status_Moc ON dbo.BS_TerminalSyncItem (Status, MOC_No) INCLUDE (Task_No);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BS_TSI_Task' AND object_id = OBJECT_ID('dbo.BS_TerminalSyncItem'))
+   AND COL_LENGTH('dbo.BS_TerminalSyncItem','Task_No') IS NOT NULL
+    CREATE INDEX IX_BS_TSI_Task ON dbo.BS_TerminalSyncItem (Task_No);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BS_TST_Status' AND object_id = OBJECT_ID('dbo.BS_TerminalSyncTask'))
+   AND COL_LENGTH('dbo.BS_TerminalSyncTask','Status') IS NOT NULL
+   AND COL_LENGTH('dbo.BS_TerminalSyncTask','Create_Time') IS NOT NULL
+    CREATE INDEX IX_BS_TST_Status ON dbo.BS_TerminalSyncTask (Status, Create_Time DESC);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BS_CBasicLog_Table_Key' AND object_id = OBJECT_ID('dbo.BS_ConsumeBasicLog'))
+   AND COL_LENGTH('dbo.BS_ConsumeBasicLog','Table_Name') IS NOT NULL
+   AND COL_LENGTH('dbo.BS_ConsumeBasicLog','Key_Value') IS NOT NULL
+   AND COL_LENGTH('dbo.BS_ConsumeBasicLog','Oper_Time') IS NOT NULL
+    CREATE INDEX IX_BS_CBasicLog_Table_Key ON dbo.BS_ConsumeBasicLog (Table_Name, Key_Value, Oper_Time DESC);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BS_BioLog_Moc' AND object_id = OBJECT_ID('dbo.BS_BioSyncLog'))
+   AND COL_LENGTH('dbo.BS_BioSyncLog','MOC_No') IS NOT NULL
+   AND COL_LENGTH('dbo.BS_BioSyncLog','Start_Time') IS NOT NULL
+    CREATE INDEX IX_BS_BioLog_Moc ON dbo.BS_BioSyncLog (MOC_No, Start_Time DESC);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BS_AreaExt_Level' AND object_id = OBJECT_ID('dbo.BS_AreaExt'))
+   AND COL_LENGTH('dbo.BS_AreaExt','Level_Flag') IS NOT NULL
+    CREATE INDEX IX_BS_AreaExt_Level ON dbo.BS_AreaExt (Level_Flag);
+GO
+
+/*---------- 21.13 消费管理菜单（根 9002，分组 9003，基础资料十个叶子 900201–900210） ----------*/
+IF NOT EXISTS (SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID = 9002)
+    INSERT INTO dbo.ST_MenuInfo (Menu_ID, System_No, Menu_No, Menu_Name, Menu_Hint, Para_ID, Call_Mode, Form_Name,
+                                 ShortKey, Menu_Index, Image_Index, Separator, InToolBar, Remark)
+    VALUES (9002, 'BS', 'BS_XF', N'消费管理', N'消费管理', 9000, 1, NULL, NULL, 50, -1, 0, 0, NULL);
+IF NOT EXISTS (SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID = 9003)
+    INSERT INTO dbo.ST_MenuInfo (Menu_ID, System_No, Menu_No, Menu_Name, Menu_Hint, Para_ID, Call_Mode, Form_Name,
+                                 ShortKey, Menu_Index, Image_Index, Separator, InToolBar, Remark)
+    VALUES (9003, 'BS', 'BS_XF_01', N'基础资料', N'基础资料', 9002, 1, NULL, NULL, 1, -1, 0, 0, NULL);
+GO
+/* Form_Name 存 BS 前端路由（与卡务中心各节一致），便于按菜单反查页面；
+   设计文档原文写作 bs-consume 为统一标识，本库沿用既有约定存路径，语义等价 */
+DECLARE @ConsumePages TABLE (
+    Menu_ID INT NOT NULL,
+    Menu_No VARCHAR(20) NOT NULL,
+    Menu_Name NVARCHAR(20) NOT NULL,
+    Form_Name VARCHAR(50) NOT NULL,
+    Menu_Index TINYINT NOT NULL
+);
+INSERT INTO @ConsumePages (Menu_ID, Menu_No, Menu_Name, Form_Name, Menu_Index) VALUES
+    (900201, 'BS_XF_0101', N'区域/食堂设置',       '/consume/area',       1),
+    (900202, 'BS_XF_0102', N'餐别设置',            '/consume/repast',     2),
+    (900203, 'BS_XF_0103', N'菜谱设置',            '/consume/menu',       3),
+    (900204, 'BS_XF_0104', N'每日菜品设置',        '/consume/daily-dish', 4),
+    (900205, 'BS_XF_0105', N'菜品与商品档案',      '/consume/ware',       5),
+    (900206, 'BS_XF_0106', N'打折类型设置',        '/consume/discount',   6),
+    (900207, 'BS_XF_0107', N'餐别消费模式设置',    '/consume/mode',       7),
+    (900208, 'BS_XF_0108', N'终端机设置',          '/consume/terminal',   8),
+    (900209, 'BS_XF_0109', N'键值设置',            '/consume/keyvalue',   9),
+    (900210, 'BS_XF_0110', N'生物识别消费机管理',  '/consume/biometric', 10);
+INSERT INTO dbo.ST_MenuInfo (Menu_ID, System_No, Menu_No, Menu_Name, Menu_Hint, Para_ID, Call_Mode, Form_Name,
+                             ShortKey, Menu_Index, Image_Index, Separator, InToolBar, Remark)
+SELECT p.Menu_ID, 'BS', p.Menu_No, p.Menu_Name, p.Menu_Name, 9003, 1, p.Form_Name, NULL, p.Menu_Index, -1, 0, 0, NULL
+  FROM @ConsumePages p
+ WHERE NOT EXISTS (SELECT 1 FROM dbo.ST_MenuInfo m WHERE m.Menu_ID = p.Menu_ID);
+GO
+
+/*---------- 21.14 权限位与权限码映射（41 个码：查询/新增/修改/删除/导入/导出/下发） ----------*/
+DECLARE @ConsumeRights TABLE (
+    Menu_ID INT NOT NULL,
+    Right_ID CHAR(1) NOT NULL,
+    Right_Name NVARCHAR(20) NOT NULL,
+    Permission_Code VARCHAR(64) NOT NULL,
+    Sort_No TINYINT NOT NULL
+);
+INSERT INTO @ConsumeRights (Menu_ID, Right_ID, Right_Name, Permission_Code, Sort_No) VALUES
+    (900201, '0', N'查看',   'consume:area:view',         1),
+    (900201, '1', N'新增',   'consume:area:create',       2),
+    (900201, '2', N'修改',   'consume:area:update',       3),
+    (900201, '3', N'删除',   'consume:area:delete',       4),
+    (900202, '0', N'查看',   'consume:repast:view',       1),
+    (900202, '1', N'新增',   'consume:repast:create',     2),
+    (900202, '2', N'修改',   'consume:repast:update',     3),
+    (900202, '3', N'删除',   'consume:repast:delete',     4),
+    (900203, '0', N'查看',   'consume:menu:view',         1),
+    (900203, '1', N'新增',   'consume:menu:create',       2),
+    (900203, '2', N'修改',   'consume:menu:update',       3),
+    (900203, '3', N'删除',   'consume:menu:delete',       4),
+    (900203, '4', N'导入',   'consume:menu:import',       5),
+    (900203, '5', N'导出',   'consume:menu:export',       6),
+    (900204, '0', N'查看',   'consume:dailyDish:view',    1),
+    (900204, '1', N'修改',   'consume:dailyDish:update',  2),
+    (900205, '0', N'查看',   'consume:ware:view',         1),
+    (900205, '1', N'新增',   'consume:ware:create',       2),
+    (900205, '2', N'修改',   'consume:ware:update',       3),
+    (900205, '3', N'删除',   'consume:ware:delete',       4),
+    (900205, '4', N'导入',   'consume:ware:import',       5),
+    (900205, '5', N'导出',   'consume:ware:export',       6),
+    (900206, '0', N'查看',   'consume:discount:view',     1),
+    (900206, '1', N'新增',   'consume:discount:create',   2),
+    (900206, '2', N'修改',   'consume:discount:update',   3),
+    (900206, '3', N'删除',   'consume:discount:delete',   4),
+    (900207, '0', N'查看',   'consume:mode:view',         1),
+    (900207, '1', N'新增',   'consume:mode:create',       2),
+    (900207, '2', N'修改',   'consume:mode:update',       3),
+    (900207, '3', N'删除',   'consume:mode:delete',       4),
+    (900208, '0', N'查看',   'consume:terminal:view',     1),
+    (900208, '1', N'新增',   'consume:terminal:create',   2),
+    (900208, '2', N'修改',   'consume:terminal:update',   3),
+    (900208, '3', N'删除',   'consume:terminal:delete',   4),
+    (900208, '4', N'下发',   'consume:terminal:sync',     5),
+    (900209, '0', N'查看',   'consume:keyvalue:view',     1),
+    (900209, '1', N'新增',   'consume:keyvalue:create',   2),
+    (900209, '2', N'修改',   'consume:keyvalue:update',   3),
+    (900209, '3', N'删除',   'consume:keyvalue:delete',   4),
+    (900210, '0', N'查看',   'consume:biometric:view',    1),
+    (900210, '1', N'下发',   'consume:biometric:sync',    2);
+DECLARE @CsMenuId INT, @CsMenuNo VARCHAR(20);
+DECLARE @CsRightId CHAR(1), @CsRightName NVARCHAR(20), @CsCode VARCHAR(64);
+DECLARE cs_right_cursor CURSOR LOCAL FAST_FORWARD FOR
+    SELECT Menu_ID, Right_ID, Right_Name, Permission_Code FROM @ConsumeRights ORDER BY Menu_ID, Sort_No;
+OPEN cs_right_cursor;
+FETCH NEXT FROM cs_right_cursor INTO @CsMenuId, @CsRightId, @CsRightName, @CsCode;
+WHILE @@FETCH_STATUS = 0
+BEGIN
+    SELECT @CsMenuNo = Menu_No FROM dbo.ST_MenuInfo WHERE Menu_ID = @CsMenuId;
+    IF @CsMenuNo IS NOT NULL
+    BEGIN
+        IF NOT EXISTS (SELECT 1 FROM dbo.ST_RightValue WHERE Right_ID = @CsRightId AND Form_Name = @CsMenuNo)
+            INSERT INTO dbo.ST_RightValue (Right_ID, Form_Name, Right_Name)
+            VALUES (@CsRightId, @CsMenuNo, @CsRightName);
+        IF NOT EXISTS (SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID = @CsMenuId AND Right_ID = @CsRightId)
+            INSERT INTO dbo.BS_RightCodeMap (Menu_ID, Right_ID, Permission_Code, Api_Route, Remark)
+            VALUES (@CsMenuId, @CsRightId, @CsCode, NULL, N'BS消费管理基础资料权限码');
+    END
+    FETCH NEXT FROM cs_right_cursor INTO @CsMenuId, @CsRightId, @CsRightName, @CsCode;
+END
+CLOSE cs_right_cursor;
+DEALLOCATE cs_right_cursor;
+/* 汇总每个菜单的权限位字符串 */
+UPDATE ri
+   SET ri.Right_Values = x.Rights
+  FROM dbo.ST_RightInfo ri
+  JOIN (
+        SELECT Menu_ID, STUFF((SELECT '' + r.Right_ID
+                                 FROM @ConsumeRights r
+                                WHERE r.Menu_ID = c.Menu_ID
+                                ORDER BY r.Right_ID
+                                FOR XML PATH('')), 1, 0, '') AS Rights
+          FROM @ConsumeRights c
+         GROUP BY c.Menu_ID
+       ) x ON x.Menu_ID = ri.Menu_ID;
+INSERT INTO dbo.ST_RightInfo (Menu_ID, Form_Name, Right_Values, Remark)
+SELECT x.Menu_ID, m.Menu_No, x.Rights, N'BS消费管理基础资料权限位'
+  FROM (
+        SELECT Menu_ID, STUFF((SELECT '' + r.Right_ID
+                                 FROM @ConsumeRights r
+                                WHERE r.Menu_ID = c.Menu_ID
+                                ORDER BY r.Right_ID
+                                FOR XML PATH('')), 1, 0, '') AS Rights
+          FROM @ConsumeRights c
+         GROUP BY c.Menu_ID
+       ) x
+  JOIN dbo.ST_MenuInfo m ON m.Menu_ID = x.Menu_ID
+ WHERE NOT EXISTS (SELECT 1 FROM dbo.ST_RightInfo ri WHERE ri.Menu_ID = x.Menu_ID);
+/* 管理员角色默认拥有全部基础资料权限位 */
+UPDATE rr
+   SET rr.Right_Values = ri.Right_Values
+  FROM dbo.ST_RoleRight rr
+  JOIN dbo.ST_RightInfo ri ON ri.Menu_ID = rr.Menu_ID
+ WHERE rr.Role_No = 'Administrators'
+   AND ri.Menu_ID BETWEEN 900201 AND 900210
+   AND ISNULL(rr.Right_Values, '') <> ri.Right_Values;
+INSERT INTO dbo.ST_RoleRight (Role_No, Menu_ID, Right_Values)
+SELECT 'Administrators', ri.Menu_ID, ri.Right_Values
+  FROM dbo.ST_RightInfo ri
+ WHERE ri.Menu_ID BETWEEN 900201 AND 900210
+   AND NOT EXISTS (SELECT 1 FROM dbo.ST_RoleRight rr WHERE rr.Role_No = 'Administrators' AND rr.Menu_ID = ri.Menu_ID);
+GO
+
+/*---------- 21.15 配置项 ----------*/
+/* 硬件通讯服务地址：留空即“只记任务不下发”（下发明细落 5 待人工），与日志维护模块同一口径 */
+IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Sync.Service.Url')
+    INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
+    VALUES ('Sync.Service.Url', '', N'硬件通讯服务地址，留空时下发任务记为待人工（不阻断基础资料保存）');
+IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Consume.Area.Label')
+    INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
+    VALUES ('Consume.Area.Label', '食堂', N'XF_Area 的现场口径：单食堂项目填“食堂”，多楼层项目填“场所”');
+IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Consume.Dish.AreaMode')
+    INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
+    VALUES ('Consume.Dish.AreaMode', '0', N'每日菜品是否按食堂隔离：0 通用（等同 CS）、1 按食堂（启用后建议停止在 CS 端维护每日菜品）');
+IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Consume.Sync.RetryLimit')
+    INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
+    VALUES ('Consume.Sync.RetryLimit', '3', N'下发失败自动重试上限，超过后不再自动重试');
+GO
+
+/*---------- 21.16 数据字典（下拉与状态文案，真实取值仍以数字为准） ----------*/
+/* CS 基础表 ST_Dictionary.Table_Name 为 varchar(20)，下发状态字典键使用 19 字符的
+   BM_CONSUME_SYNCSTAT，避免 21 字符的 BM_CONSUME_SYNCSTATUS 触发字符串截断 */
+IF OBJECT_ID('dbo.ST_Dictionary', 'U') IS NOT NULL
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_CONSUME_MODE' AND Dict_Id = '0')
+        INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+        VALUES ('BM_CONSUME_MODE', '消费模式', '0', '记次', 1, 'BS消费基础资料');
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_CONSUME_MODE' AND Dict_Id = '1')
+        INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+        VALUES ('BM_CONSUME_MODE', '消费模式', '1', '记份', 1, 'BS消费基础资料');
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_CONSUME_MODE' AND Dict_Id = '2')
+        INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+        VALUES ('BM_CONSUME_MODE', '消费模式', '2', '键值', 1, 'BS消费基础资料');
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_CONSUME_MODE' AND Dict_Id = '3')
+        INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+        VALUES ('BM_CONSUME_MODE', '消费模式', '3', '金额', 1, 'BS消费基础资料');
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_CONSUME_USETYPE' AND Dict_Id = '1')
+        INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+        VALUES ('BM_CONSUME_USETYPE', '消费机机型', '1', 'IC/ID 消费机', 1, 'BS消费基础资料');
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_CONSUME_USETYPE' AND Dict_Id = '2')
+        INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+        VALUES ('BM_CONSUME_USETYPE', '消费机机型', '2', '人脸 F5501/F5502', 1, 'BS消费基础资料');
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_CONSUME_USETYPE' AND Dict_Id = '3')
+        INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+        VALUES ('BM_CONSUME_USETYPE', '消费机机型', '3', '人脸 F5503/F5504', 1, 'BS消费基础资料');
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_CONSUME_USETYPE' AND Dict_Id = '4')
+        INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+        VALUES ('BM_CONSUME_USETYPE', '消费机机型', '4', '人脸 F2201/F2202', 1, 'BS消费基础资料');
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_CONSUME_USETYPE' AND Dict_Id = '5')
+        INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+        VALUES ('BM_CONSUME_USETYPE', '消费机机型', '5', '人脸 5506', 1, 'BS消费基础资料');
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_CONSUME_USETYPE' AND Dict_Id = '6')
+        INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+        VALUES ('BM_CONSUME_USETYPE', '消费机机型', '6', '人脸 2203', 1, 'BS消费基础资料');
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_CONSUME_USETYPE' AND Dict_Id = '7')
+        INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+        VALUES ('BM_CONSUME_USETYPE', '消费机机型', '7', '手持机 5589', 1, 'BS消费基础资料');
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_CONSUME_USETYPE' AND Dict_Id = '8')
+        INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+        VALUES ('BM_CONSUME_USETYPE', '消费机机型', '8', '消费机 5550', 1, 'BS消费基础资料');
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_CONSUME_USETYPE' AND Dict_Id = '9')
+        INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+        VALUES ('BM_CONSUME_USETYPE', '消费机机型', '9', '掌静脉 P5201/P5202', 1, 'BS消费基础资料');
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_CONSUME_USETYPE' AND Dict_Id = '10')
+        INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+        VALUES ('BM_CONSUME_USETYPE', '消费机机型', '10', '掌静脉 5550P', 1, 'BS消费基础资料');
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_CONSUME_USETYPE' AND Dict_Id = '11')
+        INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+        VALUES ('BM_CONSUME_USETYPE', '消费机机型', '11', '生物识别扩展机型', 1, 'BS消费基础资料');
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_CONSUME_SYNCSTAT' AND Dict_Id = '0')
+        INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+        VALUES ('BM_CONSUME_SYNCSTAT', '下发状态', '0', '待下发', 1, 'BS消费基础资料');
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_CONSUME_SYNCSTAT' AND Dict_Id = '1')
+        INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+        VALUES ('BM_CONSUME_SYNCSTAT', '下发状态', '1', '下发中', 1, 'BS消费基础资料');
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_CONSUME_SYNCSTAT' AND Dict_Id = '2')
+        INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+        VALUES ('BM_CONSUME_SYNCSTAT', '下发状态', '2', '成功', 1, 'BS消费基础资料');
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_CONSUME_SYNCSTAT' AND Dict_Id = '3')
+        INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+        VALUES ('BM_CONSUME_SYNCSTAT', '下发状态', '3', '失败', 1, 'BS消费基础资料');
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_CONSUME_SYNCSTAT' AND Dict_Id = '4')
+        INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+        VALUES ('BM_CONSUME_SYNCSTAT', '下发状态', '4', '已取消', 1, 'BS消费基础资料');
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_CONSUME_SYNCSTAT' AND Dict_Id = '5')
+        INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+        VALUES ('BM_CONSUME_SYNCSTAT', '下发状态', '5', '待人工', 1, 'BS消费基础资料');
+END
+GO
+
+/*---------- 21.17 校验（执行后人工核对，不产生写入） ----------*/
+-- SELECT Menu_ID, Menu_No, Menu_Name, Form_Name FROM dbo.ST_MenuInfo WHERE Menu_ID BETWEEN 900201 AND 900210;
+-- SELECT COUNT(1) AS 权限码数 FROM dbo.BS_RightCodeMap WHERE Permission_Code LIKE 'consume:%';   -- 期望 41
+-- SELECT COUNT(1) FROM dbo.XF_Section WHERE BS_Is_Enable IS NULL;                                -- 期望 0
+-- SELECT COUNT(1) FROM dbo.SF_Repast  WHERE BS_Is_Enable IS NULL;                                -- 期望 0
+-- SELECT COUNT(1) FROM dbo.XF_WareInfo WHERE BS_Is_Enable IS NULL;                               -- 期望 0
+-- SELECT OBJECT_ID('dbo.BS_ChnToPY','FN'), dbo.BS_ChnToPY(N'红烧肉');                             -- 期望 HSR
+-- SELECT name FROM sys.indexes WHERE name LIKE 'IX_BS_TS%' OR name LIKE 'IX_BS_BioLog%' OR name LIKE 'IX_BS_CBasicLog%';
+
+/*---------- 21.18 数据治理（只读查询，清理动作由用户在页面执行） ----------*/
+-- 1. 每日菜品重复排布（同食堂、同星期、同餐别、同菜品）
+-- SELECT ISNULL(Area_No,'') AS Area_No, Ware_Week, Repast_No, Ware_ID, COUNT(*) AS Dup_Count, MIN(ID_KEY) AS Keep_Key
+--   FROM dbo.XF_WareInWeek WHERE ISNULL(Repast_No,'') <> ''
+--  GROUP BY ISNULL(Area_No,''), Ware_Week, Repast_No, Ware_ID HAVING COUNT(*) > 1;
+-- 2. 非规范时间（小时位不足两位）
+-- SELECT Repast_No, Bgn_Time, End_Time FROM dbo.SF_Repast WHERE LEN(Bgn_Time) <> 5 OR LEN(End_Time) <> 5;
+-- 3. 非规范终端编号（长度不等于 6）
+-- SELECT MOC_No, MOC_Name FROM dbo.ST_MOC WHERE LEN(MOC_No) <> 6;
+-- 4. 类别用途与子系统不匹配（6.7 的异常标记，确认后由业务修正，不自动改写）
+-- SELECT w.System_No, w.Ware_Type, t.Type_Mode, COUNT(*) AS Cnt
+--   FROM dbo.XF_WareInfo w JOIN dbo.XF_WareType t ON t.Type_No = w.Ware_Type
+--  WHERE (w.System_No = 'SF' AND t.Type_Mode <> 1) OR (w.System_No = 'XF' AND t.Type_Mode = 1)
+--  GROUP BY w.System_No, w.Ware_Type, t.Type_Mode;
+
+/*---------- 21.19 回退（危险，需先备份 8 张 BS_ 表与留痕数据） ----------*/
+-- DROP VIEW  dbo.V_BS_AreaTree, dbo.V_BS_MocWithArea, dbo.V_BS_WareWithType;
+-- DROP INDEX IX_BS_TSI_Status_Moc ON dbo.BS_TerminalSyncItem;  -- 其余索引同理
+-- DROP FUNCTION dbo.BS_ChnToPY, dbo.BS_PyInitial;
+-- DROP TABLE dbo.BS_BioSyncLog, dbo.BS_TerminalSyncItem, dbo.BS_TerminalSyncTask,
+--            dbo.BS_ConsumeBasicLog, dbo.BS_MocModeExt, dbo.BS_MocExt, dbo.BS_WareExt, dbo.BS_AreaExt;
+-- 新增列回退需先删默认约束，再 ALTER TABLE ... DROP COLUMN（16 处，见 14.10 清单）
+-- DELETE FROM dbo.ST_MenuInfo WHERE Menu_ID BETWEEN 900201 AND 900210 AND System_No = 'BS';
+GO
+
+GO
+
+/*==============================================================================
+  第 22 节 消费管理 - 基础资料（文档 2026-12 修订版增量）
+  本节的变更来自需求文档更新：
+    1) 新增第十四章“端机状态”，需要端机作业明细表与状态采样列；
+    2) 生物识别补齐 CS 可见的两个页签与十个动作，接口由 8 个扩到 20 个，
+       批次动作码扩展到 5（注销特征）与 9（采集特征）；
+    3) 终端机机型映射按 uMocSet.pas 第 125 行纠正（KQ_UseType 4 = 人脸 F5501/F5502）；
+    4) 菜单与权限扩到 11 个叶子、47 个权限码；
+    5) 数据字典统一到 BM_XF_ 前缀，并登记下发类型。
+  全部脚本幂等，可重复执行；不含 DROP TABLE / TRUNCATE / 数据删除语句。
+==============================================================================*/
+
+/*---------- 22.1 端机作业明细表（BS_MaintJobItem） ----------*/
+/* 端机状态页的四个写动作（下传参数、下传名单、收集脱机、提交缓存）都落 BS_MaintJob，
+   逐台结果落本表。Status 沿用维护模块：0 待执行、1 执行中、2 成功、3 失败、4 取消。 */
+IF OBJECT_ID(N'dbo.BS_MaintJobItem', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_MaintJobItem
+    (
+        Item_ID     bigint IDENTITY(1,1) NOT NULL,
+        Job_ID      int          NOT NULL,
+        MOC_No      varchar(6)   NOT NULL,
+        Status      tinyint      NOT NULL CONSTRAINT DF_BS_MJI_Status DEFAULT (0),
+        Message     nvarchar(500) NULL,
+        Retry_Count smallint     NOT NULL CONSTRAINT DF_BS_MJI_Retry DEFAULT (0),
+        Start_Time  datetime     NULL,
+        Finish_Time datetime     NULL,
+        CONSTRAINT PK_BS_MaintJobItem PRIMARY KEY CLUSTERED (Item_ID ASC),
+        CONSTRAINT CK_BS_MJI_Status CHECK (Status IN (0,1,2,3,4))
+    );
+END
+GO
+/* 同一终端同一时刻只允许一个进行中的明细：由过滤唯一索引兜底，而不是靠应用层判断 */
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_BS_MJI_BusyMoc' AND object_id = OBJECT_ID('dbo.BS_MaintJobItem'))
+    CREATE UNIQUE INDEX UX_BS_MJI_BusyMoc ON dbo.BS_MaintJobItem (MOC_No) WHERE Status = 1;
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BS_MJI_Job' AND object_id = OBJECT_ID('dbo.BS_MaintJobItem'))
+    CREATE INDEX IX_BS_MJI_Job ON dbo.BS_MaintJobItem (Job_ID, Status);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BS_MJI_Moc' AND object_id = OBJECT_ID('dbo.BS_MaintJobItem'))
+    CREATE INDEX IX_BS_MJI_Moc ON dbo.BS_MaintJobItem (MOC_No, Status) INCLUDE (Job_ID);
+GO
+
+/*---------- 22.2 新增列 ----------*/
+/* 文档 14.4 用“Job_Type=31 + Sub_Type”表达端机动作与其子类型，但 BS_MaintJob.Job_Type 既有的取值是字符串
+   （维护模块写 'backup'），改成数字会破坏既有查询与既有数据。折中：Job_Type 继续用 'mocstate' 表示大类，
+   动作编号落到本列 Sub_Type（1 参数、2 名单、3 收集脱机、4 提交缓存），文档要求的区分度不缺。 */
+IF COL_LENGTH('dbo.BS_MaintJob','Sub_Type') IS NULL
+    ALTER TABLE dbo.BS_MaintJob ADD Sub_Type tinyint NULL;
+GO
+
+/* 端机状态采样时间：只被 BS 读取，CS 不感知；用于在列表上标注“状态已 N 天未更新” */
+IF COL_LENGTH('dbo.BS_MocExt','Last_State_Time') IS NULL
+    ALTER TABLE dbo.BS_MocExt ADD Last_State_Time datetime NULL;
+GO
+
+/* ST_MOC 的四个运行期列：不是本设计引入的语义，而是 CS 窗体启动时自行 ALTER 补齐的列。
+   收进初始化脚本的目的是“BS 先于 CS 启动时不因缺列报错”；回退时不删除，删了 CS 端会读失败。 */
+IF COL_LENGTH('dbo.ST_MOC','IsUpFinish') IS NULL
+    ALTER TABLE dbo.ST_MOC ADD IsUpFinish bit NULL;
+GO
+IF COL_LENGTH('dbo.ST_MOC','IsUpSucc') IS NULL
+    ALTER TABLE dbo.ST_MOC ADD IsUpSucc bit NULL;
+GO
+IF COL_LENGTH('dbo.ST_MOC','UpRecCount') IS NULL
+    ALTER TABLE dbo.ST_MOC ADD UpRecCount int NULL;
+GO
+IF COL_LENGTH('dbo.ST_MOC','UpRecNo') IS NULL
+    ALTER TABLE dbo.ST_MOC ADD UpRecNo int NULL;
+GO
+
+/*---------- 22.3 生物识别批次动作码放宽 ----------*/
+/* 文档 15.9：Op_Type 取 1 上传人员、2 下载人员、3 删除终端人员、4 清空终端、5 注销特征、9 采集特征；
+   6（下载考勤记录）、7（设置机号时间）、8（导入 U 盘）对应页签本期不实现，约束中不放开这三个值。
+   先按名字找出旧约束再重建，避免不同现场约束名不一致导致脚本报错。 */
+DECLARE @ckName sysname, @ckSql nvarchar(max);
+/* 找“只允许 1–4 的 Op_Type 约束”：SQL Server 存的是 ([Op_Type]=(1) OR [Op_Type]=(2) ...)，
+   因此按“引用 Op_Type 且未放开 5 与 9”识别，而不是按文本拼接匹配。 */
+WHILE 1 = 1
+BEGIN
+    SELECT TOP 1 @ckName = dc.name
+      FROM sys.check_constraints dc
+     WHERE dc.parent_object_id = OBJECT_ID('dbo.BS_BioSyncLog')
+       AND dc.definition LIKE '%Op_Type%'
+       AND dc.definition NOT LIKE '%(5)%'
+       AND dc.definition NOT LIKE '%(9)%';
+    IF @ckName IS NULL BREAK;
+    SET @ckSql = N'ALTER TABLE dbo.BS_BioSyncLog DROP CONSTRAINT ' + QUOTENAME(@ckName);
+    EXEC sp_executesql @ckSql;
+    SET @ckName = NULL;
+END
+IF NOT EXISTS (SELECT 1 FROM sys.check_constraints
+                WHERE parent_object_id = OBJECT_ID('dbo.BS_BioSyncLog') AND name = 'CK_BS_BioLog_OpType')
+    ALTER TABLE dbo.BS_BioSyncLog WITH CHECK
+        ADD CONSTRAINT CK_BS_BioLog_OpType CHECK (Op_Type IN (1,2,3,4,5,9));
+GO
+
+/*---------- 22.4 菜单：新增 900211 端机状态 ----------*/
+/* 新文档 15.12 把端机状态挂在基础资料分组下（9003），CS 中该页属 SF_05 组，
+   菜单归属作为 Q18 待确认；此处按文档默认值实现。 */
+DECLARE @ConsumeGroup int = 9003;
+IF NOT EXISTS (SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID = 900211)
+INSERT INTO dbo.ST_MenuInfo
+    (Menu_ID, System_No, Menu_No, Menu_Name, Menu_Hint, Para_ID, Call_Mode, Form_Name,
+     ShortKey, Menu_Index, Image_Index, Separator, InToolBar, Remark)
+VALUES (900211, 'BS', 'BS_XF_0111', N'端机状态', N'端机状态', @ConsumeGroup, 1, '/consume/terminal-state',
+        NULL, 11, -1, 0, 0, N'在线监视、参数与名单下发、收集脱机记录、实时日志');
+GO
+
+/*---------- 22.5 权限码：41 → 47 ----------*/
+/* 生物识别补齐四个动作（修改权限、采集、导出、导入），端机状态两个动作（查询、执行）。 */
+DECLARE @NewRights TABLE (
+    Menu_ID INT NOT NULL,
+    Right_ID CHAR(1) NOT NULL,
+    Right_Name NVARCHAR(20) NOT NULL,
+    Permission_Code VARCHAR(64) NOT NULL
+);
+INSERT INTO @NewRights (Menu_ID, Right_ID, Right_Name, Permission_Code) VALUES
+    (900210, '2', N'修改权限', 'consume:biometric:update'),
+    (900211, '0', N'查看',     'consume:mocstate:view'),
+    (900211, '1', N'执行',     'consume:mocstate:exec');
+
+DECLARE @MenuId INT, @RightId CHAR(1), @RightName NVARCHAR(20), @Code VARCHAR(64), @MenuNo VARCHAR(20);
+DECLARE right_cursor CURSOR LOCAL FAST_FORWARD FOR
+    SELECT Menu_ID, Right_ID, Right_Name, Permission_Code FROM @NewRights ORDER BY Menu_ID, Right_ID;
+OPEN right_cursor;
+FETCH NEXT FROM right_cursor INTO @MenuId, @RightId, @RightName, @Code;
+WHILE @@FETCH_STATUS = 0
+BEGIN
+    SELECT @MenuNo = Menu_No FROM dbo.ST_MenuInfo WHERE Menu_ID = @MenuId;
+    IF @MenuNo IS NOT NULL
+    BEGIN
+        IF NOT EXISTS (SELECT 1 FROM dbo.ST_RightValue WHERE Right_ID = @RightId AND Form_Name = @MenuNo)
+            INSERT INTO dbo.ST_RightValue (Right_ID, Form_Name, Right_Name) VALUES (@RightId, @MenuNo, @RightName);
+        IF NOT EXISTS (SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID = @MenuId AND Right_ID = @RightId)
+            INSERT INTO dbo.BS_RightCodeMap (Menu_ID, Right_ID, Permission_Code, Api_Route, Remark)
+            VALUES (@MenuId, @RightId, @Code, NULL, N'BS消费管理基础资料权限码');
+    END
+    FETCH NEXT FROM right_cursor INTO @MenuId, @RightId, @RightName, @Code;
+END
+CLOSE right_cursor;
+DEALLOCATE right_cursor;
+
+/* 权限位字符串按映射表重建，避免手写 '012345' 漏位 */
+UPDATE ri
+   SET ri.Right_Values = x.Rights
+  FROM dbo.ST_RightInfo ri
+  JOIN (SELECT m.Menu_ID,
+               STUFF((SELECT '' + mm.Right_ID FROM dbo.BS_RightCodeMap mm
+                       WHERE mm.Menu_ID = m.Menu_ID ORDER BY mm.Right_ID FOR XML PATH('')), 1, 0, '') AS Rights
+          FROM dbo.BS_RightCodeMap m
+         WHERE m.Menu_ID IN (900210, 900211)
+         GROUP BY m.Menu_ID) x ON x.Menu_ID = ri.Menu_ID;
+
+INSERT INTO dbo.ST_RightInfo (Menu_ID, Form_Name, Right_Values, Remark)
+SELECT x.Menu_ID, m.Menu_No, x.Rights, N'BS消费管理基础资料权限位'
+  FROM (SELECT m.Menu_ID,
+               STUFF((SELECT '' + mm.Right_ID FROM dbo.BS_RightCodeMap mm
+                       WHERE mm.Menu_ID = m.Menu_ID ORDER BY mm.Right_ID FOR XML PATH('')), 1, 0, '') AS Rights
+          FROM dbo.BS_RightCodeMap m
+         WHERE m.Menu_ID IN (900210, 900211)
+         GROUP BY m.Menu_ID) x
+  JOIN dbo.ST_MenuInfo m ON m.Menu_ID = x.Menu_ID
+ WHERE NOT EXISTS (SELECT 1 FROM dbo.ST_RightInfo ri WHERE ri.Menu_ID = x.Menu_ID);
+
+/* 管理员角色默认补齐新权限位 */
+UPDATE rr
+   SET rr.Right_Values = ri.Right_Values
+  FROM dbo.ST_RoleRight rr
+  JOIN dbo.ST_RightInfo ri ON ri.Menu_ID = rr.Menu_ID
+ WHERE rr.Role_No = 'Administrators'
+   AND ri.Menu_ID IN (900210, 900211)
+   AND ISNULL(rr.Right_Values, '') <> ri.Right_Values;
+
+INSERT INTO dbo.ST_RoleRight (Role_No, Menu_ID, Right_Values)
+SELECT 'Administrators', ri.Menu_ID, ri.Right_Values
+  FROM dbo.ST_RightInfo ri
+ WHERE ri.Menu_ID IN (900210, 900211)
+   AND NOT EXISTS (SELECT 1 FROM dbo.ST_RoleRight rr WHERE rr.Role_No = 'Administrators' AND rr.Menu_ID = ri.Menu_ID);
+GO
+
+/*---------- 22.6 数据字典统一到 BM_XF_ 前缀 + 机型纠正 ----------*/
+/* 文档 15.13：BM_XF_CONSUMEMODE（消费模式）、BM_XF_MOCTYPE（终端机型）、BM_XF_SYNCTYPE（下发类型）。
+   旧版用 BM_CONSUME_* 命名，本段先迁数据再清理旧键，避免前端下拉出现两套文案。 */
+IF OBJECT_ID('dbo.ST_Dictionary', 'U') IS NOT NULL
+BEGIN
+    /* 消费模式 */
+    INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+    SELECT v.Table_Name, v.Table_ChsName, v.Dict_Id, v.Dict_Value, 1, N'BS消费基础资料'
+      FROM (VALUES
+            ('BM_XF_CONSUMEMODE', N'消费模式', '0', N'记次'),
+            ('BM_XF_CONSUMEMODE', N'消费模式', '1', N'记份'),
+            ('BM_XF_CONSUMEMODE', N'消费模式', '2', N'键值'),
+            ('BM_XF_CONSUMEMODE', N'消费模式', '3', N'金额')
+           ) v(Table_Name, Table_ChsName, Dict_Id, Dict_Value)
+     WHERE NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary d
+                        WHERE d.Table_Name = v.Table_Name AND d.Dict_Id = v.Dict_Id);
+
+    /* 终端机型：序号 1–11 与 KQ_UseType 一一对应（文档 11.4，源码确证） */
+    INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+    SELECT v.Table_Name, v.Table_ChsName, v.Dict_Id, v.Dict_Value, 1, N'BS消费基础资料'
+      FROM (VALUES
+            ('BM_XF_MOCTYPE', N'终端机型', '1',  N'IC/ID'),
+            ('BM_XF_MOCTYPE', N'终端机型', '2',  N'人脸 F5503'),
+            ('BM_XF_MOCTYPE', N'终端机型', '3',  N'人脸 F5504'),
+            ('BM_XF_MOCTYPE', N'终端机型', '4',  N'人脸 F5501/F5502'),
+            ('BM_XF_MOCTYPE', N'终端机型', '5',  N'人脸 F2201/F2202'),
+            ('BM_XF_MOCTYPE', N'终端机型', '6',  N'人脸 5506'),
+            ('BM_XF_MOCTYPE', N'终端机型', '7',  N'人脸 2203'),
+            ('BM_XF_MOCTYPE', N'终端机型', '8',  N'手持机 5589'),
+            ('BM_XF_MOCTYPE', N'终端机型', '9',  N'5550'),
+            ('BM_XF_MOCTYPE', N'终端机型', '10', N'掌静脉 P5201/P5202'),
+            ('BM_XF_MOCTYPE', N'终端机型', '11', N'掌静脉 5550P')
+           ) v(Table_Name, Table_ChsName, Dict_Id, Dict_Value)
+     WHERE NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary d
+                        WHERE d.Table_Name = v.Table_Name AND d.Dict_Id = v.Dict_Id);
+
+    /* 下发类型：任务列表与作业详情用 */
+    INSERT INTO dbo.ST_Dictionary (Table_Name, Table_ChsName, Dict_Id, Dict_Value, Is_SysCol, Remark)
+    SELECT v.Table_Name, v.Table_ChsName, v.Dict_Id, v.Dict_Value, 1, N'BS消费基础资料'
+      FROM (VALUES
+            ('BM_XF_SYNCTYPE', N'下发类型', '1', N'终端参数'),
+            ('BM_XF_SYNCTYPE', N'下发类型', '2', N'菜品与菜单'),
+            ('BM_XF_SYNCTYPE', N'下发类型', '3', N'打折方案'),
+            ('BM_XF_SYNCTYPE', N'下发类型', '4', N'键值')
+           ) v(Table_Name, Table_ChsName, Dict_Id, Dict_Value)
+     WHERE NOT EXISTS (SELECT 1 FROM dbo.ST_Dictionary d
+                        WHERE d.Table_Name = v.Table_Name AND d.Dict_Id = v.Dict_Id);
+
+    /* 旧键清理：只删本模块自己写入的 BM_CONSUME_* （不触碰 CS 与其它模块的字典） */
+    DELETE FROM dbo.ST_Dictionary
+     WHERE Table_Name IN ('BM_CONSUME_MODE', 'BM_CONSUME_USETYPE', 'BM_CONSUME_SYNCSTATUS')
+       AND Remark = N'BS消费基础资料';
+END
+GO
+
+/*---------- 22.7 配置项 ----------*/
+IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'MocState.LogKeepMinutes')
+    INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
+    VALUES ('MocState.LogKeepMinutes', '15', N'端机状态实时日志保留分钟数（CS 固定约 14 分钟，此处可配）');
+IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'ISSHOWXFLOG')
+    INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
+    VALUES ('ISSHOWXFLOG', '0', N'端机状态-打开页面时是否自动展开实时消费日志');
+IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Consume.Service.Host')
+    INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
+    VALUES ('Consume.Service.Host', '', N'消费服务地址覆盖，留空表示按 XF_Collect 启用记录取址（仅排查时临时填写）');
+IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Consume.Service.Port')
+    INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
+    VALUES ('Consume.Service.Port', '', N'消费服务端口覆盖，留空取 XF_Collect.Com_Port，再缺省 1868');
+IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Consume.ActionMap')
+    INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
+    VALUES ('Consume.ActionMap', '', N'动作码映射覆盖（JSON），例如 {"DownloadPerson":{"action":9,"mode":0}}；留空用内置映射');
+IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Biometric.FeatureService.Url')
+    INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
+    VALUES ('Biometric.FeatureService.Url', '', N'人脸照片生成特征值的服务地址，留空时该功能明确拒绝执行');
+IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Biometric.CaptureService.Url')
+    INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
+    VALUES ('Biometric.CaptureService.Url', '', N'服务端采集代理地址（浏览器无法直连 USB 采集设备），留空时采集功能明确拒绝执行');
+GO
+
+/*---------- 22.8 视图（保持与文档 15.11 一致，不追加列） ----------*/
+/* 端机状态页要的 Comm_Status / Comm_Content / Last_State_Time 由页面直接查 ST_MOC、BS_MocExt，
+   不进这个只读视图：视图供区域汇总与 CS 侧只读引用，多列会与文档 15.11 的定义对不上，
+   也会让既有 SELECT * 取到意外列。故本节只在视图缺失时按文档原样补建。 */
+IF OBJECT_ID(N'dbo.V_BS_MocWithArea', N'V') IS NULL
+EXEC(N'CREATE VIEW dbo.V_BS_MocWithArea AS
+    SELECT m.MOC_No, m.MOC_Name, m.System_No, m.Area_No, a.Area_Name, s.Sect_No, s.Sect_Name,
+           m.KQ_UseType, m.KQ_MocType, m.IP_Addr, m.Addr485, m.Consume_Mode, m.Key_Type,
+           m.Discount_Kind, m.Download_Status, m.Download_Time,
+           x.Is_Enabled, x.Online_Status, x.Last_Heartbeat, x.Fw_Version, x.Face_Count, x.Face_Capacity
+      FROM dbo.ST_MOC m
+      LEFT JOIN dbo.XF_Area a ON a.Area_No = m.Area_No
+      LEFT JOIN dbo.XF_Section s ON s.Sect_No = a.Sect_No
+      LEFT JOIN dbo.BS_MocExt x ON x.MOC_No = m.MOC_No');
+GO
+
+/*---------- 22.11 自愈：补齐 CS 已建终端缺失的 BS_MocExt 扩展行 ----------*/
+-- 现象：端机状态-下传参数在 BS_MaintJobItem.Message 写
+--       "该终端有进行中的下发作业，请等待完成后再试"，但库中并无进行中的作业。
+-- 原因：Sync_Lock 的加锁语句是 UPDATE ... WHERE ISNULL(Sync_Lock,0)=0，
+--       CS 新建的终端只有 ST_MOC 行、没有 BS_MocExt 行时，UPDATE 影响行数同样为 0，
+--       被旧代码误判成"锁被占用"。这里幂等补行（Sync_Lock 默认 0），仅补缺失者，不动已有行。
+-- 注意：代码侧 MocLock.Acquire 也会在加锁时按需补行；本节解决"存量终端首次下发前"的库状态。
+IF OBJECT_ID(N'dbo.BS_MocExt', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.ST_MOC', N'U') IS NOT NULL
+BEGIN
+    INSERT INTO dbo.BS_MocExt (MOC_No, Is_Enabled, Online_Status, Sync_Policy, Sync_Lock, Update_User, Update_Time)
+    SELECT m.MOC_No, 1, 0, 0, 0, 'SYSTEM', GETDATE()
+      FROM dbo.ST_MOC m
+     WHERE m.System_No = 'SF' AND ISNULL(m.MOC_Type, 'MOC') <> 'MDC'
+       AND NOT EXISTS (SELECT 1 FROM dbo.BS_MocExt x WHERE x.MOC_No = m.MOC_No);
+END
+GO
+
+/*---------- 22.9 校验（只读，执行后人工核对） ----------*/
+-- 22.9.1 新增对象是否齐备：期望 1 个明细表、1 个视图、2 个 BS 新列（另 4 个是 ST_MOC 运行期列）、6 个新权限码、1 个新菜单
+-- SELECT OBJECT_ID('dbo.BS_MaintJobItem','U') AS JobItemTable,
+--        OBJECT_ID('dbo.V_BS_MocWithArea','V') AS MocView,
+--        COL_LENGTH('dbo.BS_MocExt','Last_State_Time') AS LastStateTime,
+--        COL_LENGTH('dbo.BS_MaintJob','Sub_Type') AS JobSubType,
+--        COL_LENGTH('dbo.ST_MOC','IsUpFinish') AS IsUpFinish,
+--        (SELECT COUNT(1) FROM dbo.BS_RightCodeMap WHERE Permission_Code LIKE 'consume:mocstate:%') AS MocStateRights,
+--        (SELECT COUNT(1) FROM dbo.ST_MenuInfo WHERE Menu_ID = 900211) AS Menu900211;
+
+-- 22.9.2 权限码总数应为 47
+-- SELECT COUNT(1) AS ConsumeRights FROM dbo.BS_RightCodeMap WHERE Permission_Code LIKE 'consume:%';
+
+-- 22.9.3 机型字典应严格等于 11 行且 4 为 F5501/F5502
+-- SELECT Dict_Id, Dict_Value FROM dbo.ST_Dictionary WHERE Table_Name = 'BM_XF_MOCTYPE' ORDER BY CAST(Dict_Id AS INT);
+
+-- 22.9.4 生物识别批次约束应放开到 5 与 9
+-- SELECT name, definition FROM sys.check_constraints WHERE parent_object_id = OBJECT_ID('dbo.BS_BioSyncLog');
+
+-- 22.9.5 端机作业明细的忙终端唯一索引应存在，且当前无重复
+-- SELECT COUNT(1) AS BusyItems FROM dbo.BS_MaintJobItem WHERE Status = 1;
+
+-- 22.9.6 ST_MOC 列数与 CS 4.2 脚本 + 4 个运行期列一致（防止把运行期补列误判为结构变更）
+-- SELECT COUNT(1) AS MocColumns FROM sys.columns WHERE object_id = OBJECT_ID('dbo.ST_MOC');
+
+/*---------- 22.10 回退（危险，需先备份） ----------*/
+/*
+-- 1) 菜单与权限（只删本节新增项）
+-- DELETE FROM dbo.ST_RoleRight WHERE Menu_ID = 900211;
+-- DELETE FROM dbo.ST_RightInfo  WHERE Menu_ID = 900211;
+-- DELETE FROM dbo.BS_RightCodeMap WHERE Menu_ID IN (900210, 900211);
+-- DELETE FROM dbo.ST_MenuInfo   WHERE Menu_ID = 900211 AND System_No = 'BS';
+-- DELETE FROM dbo.ST_RightValue WHERE (Form_Name = 'BS_XF_0110' AND Right_ID IN ('2','3','4','5'))
+--                                   OR (Form_Name = 'BS_XF_0111' AND Right_ID IN ('0','1'));
+-- UPDATE dbo.ST_RightInfo SET Right_Values = '01' WHERE Menu_ID = 900210;
+-- BS_RightCodeMap 的 900210 也会被上面的 IN (900210, 900211) 一并清掉，恢复权限位前先确认已回退前端
+
+-- 2) 新增列（ST_MOC 的四个运行期列不删：删了 CS 端读取会失败）
+-- ALTER TABLE dbo.BS_MocExt DROP COLUMN Last_State_Time;
+-- ALTER TABLE dbo.BS_MaintJob DROP COLUMN Sub_Type;   -- 老数据无此列，删除不影响既有作业
+
+-- 3) 视图与明细表
+-- DROP VIEW dbo.V_BS_MocWithArea;
+-- DROP TABLE dbo.BS_MaintJobItem;   -- 会丢失端机作业的逐台结果，先导出
+
+-- 4) 字典回到旧键（仅在回退到旧版前端时需要）
+-- DELETE FROM dbo.ST_Dictionary WHERE Table_Name IN ('BM_XF_CONSUMEMODE','BM_XF_MOCTYPE','BM_XF_SYNCTYPE') AND Remark = N'BS消费基础资料';
+
+回退检查清单：
+  a) ST_MenuInfo 中 900211 已不存在；
+  b) BS_RightCodeMap 中 consume:mocstate:% 为 0 条，consume:biometric:% 回到 2 条；
+  c) BS_MaintJobItem 已删除，BS_MaintJob 中 Job_Type='mocstate' 的历史作业不影响其它模块；
+  d) CS 端能正常打开终端机状态（SF_0501）与生物识别消费机管理（SF_0107）两个窗体并保存、下发；
+  e) BS 端终端机设置页仍能读出机型文案（回退字典前需确认前端已回退）。
+*/
+
+/*==============================================================================
+  第 23 节 消费管理 - 业务处理（消费流水 / 消费纠错 / 手工补消费 / U 盘导入消费 / 异常与冲正）
+  来源：《人脸通BS系统-消费管理-业务处理详细设计文档》2026-12-10 版
+  本节变更：
+    1) 新增 4 张 BS 表：BS_BizOpLog（动作留痕，文档 9.2）、BS_ImportBatch / BS_ImportItem（U 盘导入，
+       文档 13.x）、BS_ReversalOrder（冲正单，文档 8.x）；
+    2) XF_Consume 追加 3 个可空列（BS_Biz_Type / BS_Batch_No / BS_Op_User），XF_ConsumeDetail 追加
+       BS_Row_Type：全部是 BS 自己写入的旁路列，不改 CS 既有列、不改既有语义，CS 端读写不受影响；
+    3) 新增只读视图 V_BS_ConsumeFlow（文档 4.2），列与文档一致；
+    4) 菜单 900221–900225（挂在新建的 9004 业务处理分组下）、13 个权限码、4 个参数；
+    5) 索引：流水时间/批次、明细关联、留痕 trace、导入批次哈希、冲正单状态。
+  全部脚本幂等，可重复执行；不含 DROP TABLE / TRUNCATE / 业务数据删除语句。
+==============================================================================*/
+
+/*---------- 23.1 业务动作留痕（BS_BizOpLog） ----------*/
+/* 四个写动作（纠错/补录/导入/冲正）与两个只读动作（导出/异常处置）共用一张留痕表。
+   (Trace_ID, Op_Type) 唯一：同一请求重复提交时靠它挡重复，调用方先查后写，撞索引即视为幂等命中。
+   Op_Type：1 纠错、2 补录、3 导入、4 冲正、9 导出、10 异常处置、11 对账（文档 9.2）。 */
+IF OBJECT_ID(N'dbo.BS_BizOpLog', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_BizOpLog
+    (
+        Log_ID        bigint IDENTITY(1,1) NOT NULL,
+        Trace_ID      varchar(40)   NOT NULL,
+        Op_Type       tinyint       NOT NULL,
+        Target_Table  varchar(30)   NULL,
+        Target_ID     bigint        NULL,
+        Before_Json   nvarchar(max) NULL,
+        After_Json    nvarchar(max) NULL,
+        Fund_Delta    decimal(12,2) NULL,
+        Balance_After decimal(12,2) NULL,
+        Result        tinyint       NOT NULL CONSTRAINT DF_BS_BizOpLog_Result DEFAULT (1),
+        Error_Code    varchar(20)   NULL,
+        Error_Msg     nvarchar(500) NULL,
+        Operator      varchar(20)   NULL,
+        Op_Time       datetime      NOT NULL CONSTRAINT DF_BS_BizOpLog_Time DEFAULT (GETDATE()),
+        Remark        nvarchar(200) NULL,
+        CONSTRAINT PK_BS_BizOpLog PRIMARY KEY CLUSTERED (Log_ID ASC),
+        CONSTRAINT CK_BS_BizOpLog_Result  CHECK (Result IN (0,1)),
+        CONSTRAINT CK_BS_BizOpLog_OpType  CHECK (Op_Type IN (1,2,3,4,9,10,11))
+    );
+END
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_BS_BizOpLog_Trace' AND object_id = OBJECT_ID('dbo.BS_BizOpLog'))
+    CREATE UNIQUE INDEX UX_BS_BizOpLog_Trace ON dbo.BS_BizOpLog (Trace_ID, Op_Type);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BS_BizOpLog_Target' AND object_id = OBJECT_ID('dbo.BS_BizOpLog'))
+    CREATE INDEX IX_BS_BizOpLog_Target ON dbo.BS_BizOpLog (Target_Table, Target_ID) INCLUDE (Trace_ID, Op_Type);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BS_BizOpLog_Time' AND object_id = OBJECT_ID('dbo.BS_BizOpLog'))
+    CREATE INDEX IX_BS_BizOpLog_Time ON dbo.BS_BizOpLog (Op_Time DESC);
+GO
+/* 唯一索引与“同一次请求里对多笔流水各纠一次”冲突时，代码侧按 2601/2627 静默处理（留痕不阻断主业务），
+   幂等回放只认首个成功行，故这里不改索引口径。 */
+
+/*---------- 23.2 U 盘导入批次（BS_ImportBatch） ----------*/
+/* Status：0 待解析、1 解析中、2 待确认、3 执行中、4 已完成、5 失败、6 已取消/已回滚（文档 13.4）。
+   File_Hash 用于“同一文件已成功导入”的拦截，File_Path 指向 App_Data/import/yyyyMM 下的副本。 */
+IF OBJECT_ID(N'dbo.BS_ImportBatch', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_ImportBatch
+    (
+        Batch_No    varchar(20)   NOT NULL,
+        File_Name   nvarchar(200) NULL,
+        File_Hash   char(64)      NULL,
+        File_Path   nvarchar(300) NULL,
+        MOC_No      varchar(6)    NULL,
+        Row_Total   int           NOT NULL CONSTRAINT DF_BS_ImportBatch_Total   DEFAULT (0),
+        Row_Success int           NOT NULL CONSTRAINT DF_BS_ImportBatch_Success DEFAULT (0),
+        Row_Fail    int           NOT NULL CONSTRAINT DF_BS_ImportBatch_Fail    DEFAULT (0),
+        Row_Skip    int           NOT NULL CONSTRAINT DF_BS_ImportBatch_Skip    DEFAULT (0),
+        Status      tinyint       NOT NULL CONSTRAINT DF_BS_ImportBatch_Status  DEFAULT (0),
+        Operator    varchar(20)   NULL,
+        Start_Time  datetime      NOT NULL CONSTRAINT DF_BS_ImportBatch_Start   DEFAULT (GETDATE()),
+        End_Time    datetime      NULL,
+        Error_Msg   nvarchar(500) NULL,
+        Remark      nvarchar(200) NULL,
+        CONSTRAINT PK_BS_ImportBatch PRIMARY KEY CLUSTERED (Batch_No ASC),
+        CONSTRAINT CK_BS_ImportBatch_Status CHECK (Status IN (0,1,2,3,4,5,6))
+    );
+END
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BS_ImportBatch_Hash' AND object_id = OBJECT_ID('dbo.BS_ImportBatch'))
+    CREATE INDEX IX_BS_ImportBatch_Hash ON dbo.BS_ImportBatch (File_Hash, Status);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BS_ImportBatch_Time' AND object_id = OBJECT_ID('dbo.BS_ImportBatch'))
+    CREATE INDEX IX_BS_ImportBatch_Time ON dbo.BS_ImportBatch (Start_Time DESC);
+GO
+
+/*---------- 23.3 U 盘导入明细（BS_ImportItem） ----------*/
+/* 一行源文件一条记录：解析结果（Person_ID / Consume_Time / Fund / Mode / Data_Type）先落这里，
+   确认入库时逐条写业务表并回填 Result 与 Target_ID。
+   Result：0 待入库、1 已入库、2 跳过、3 错误。 */
+IF OBJECT_ID(N'dbo.BS_ImportItem', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_ImportItem
+    (
+        Item_ID      bigint IDENTITY(1,1) NOT NULL,
+        Batch_No     varchar(20)   NOT NULL,
+        Line_No      int           NOT NULL,
+        Raw_Text     nvarchar(400) NULL,
+        Card_No      varchar(12)   NULL,
+        Person_ID    int           NULL,
+        Consume_Time datetime      NULL,
+        Fund         decimal(12,2) NULL,
+        Mode         tinyint       NULL,
+        Data_Type    tinyint       NULL,
+        Result       tinyint       NOT NULL CONSTRAINT DF_BS_ImportItem_Result DEFAULT (0),
+        Reason       nvarchar(200) NULL,
+        Target_Table varchar(30)   NULL,
+        Target_ID    bigint        NULL,
+        CONSTRAINT PK_BS_ImportItem PRIMARY KEY CLUSTERED (Item_ID ASC),
+        CONSTRAINT CK_BS_ImportItem_Result CHECK (Result IN (0,1,2,3))
+    );
+END
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BS_ImportItem_Batch' AND object_id = OBJECT_ID('dbo.BS_ImportItem'))
+    CREATE INDEX IX_BS_ImportItem_Batch ON dbo.BS_ImportItem (Batch_No, Result) INCLUDE (Line_No);
+/* 同一批次内行号唯一：重复解析先 DELETE 再写，异常中断也能靠它兜住半截数据 */
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_BS_ImportItem_Line' AND object_id = OBJECT_ID('dbo.BS_ImportItem'))
+    CREATE UNIQUE INDEX UX_BS_ImportItem_Line ON dbo.BS_ImportItem (Batch_No, Line_No);
+GO
+
+/*---------- 23.4 冲正单（BS_ReversalOrder） ----------*/
+/* Status：0 待审、1 已通过、2 已执行、3 已驳回、4 已撤销（文档 8.6）。
+   Reason_Type：1 金额错误、2 重复扣款、3 终端错刷、4 跨期更正、9 其他。
+   任何金额都必须他人审批（Apply_User <> Approve_User），阈值以上审批意见必填。 */
+IF OBJECT_ID(N'dbo.BS_ReversalOrder', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_ReversalOrder
+    (
+        Reversal_No    varchar(20)   NOT NULL,
+        Source_Table   varchar(30)   NOT NULL CONSTRAINT DF_BS_ReversalOrder_Src DEFAULT ('XF_Consume'),
+        Source_ID      bigint        NOT NULL,
+        Person_ID      int           NOT NULL,
+        Fund           decimal(12,2) NOT NULL,
+        Reason_Type    tinyint       NOT NULL CONSTRAINT DF_BS_ReversalOrder_RType DEFAULT (9),
+        Reason         nvarchar(200) NULL,
+        Status         tinyint       NOT NULL CONSTRAINT DF_BS_ReversalOrder_Status DEFAULT (0),
+        Apply_User     varchar(20)   NULL,
+        Apply_Time     datetime      NOT NULL CONSTRAINT DF_BS_ReversalOrder_ATime DEFAULT (GETDATE()),
+        Approve_User   varchar(20)   NULL,
+        Approve_Time   datetime      NULL,
+        Approve_Remark nvarchar(200) NULL,
+        Execute_Time   datetime      NULL,
+        Exec_ID        bigint        NULL,
+        Trace_ID       varchar(40)   NULL,
+        CONSTRAINT PK_BS_ReversalOrder PRIMARY KEY CLUSTERED (Reversal_No ASC),
+        CONSTRAINT CK_BS_ReversalOrder_Status CHECK (Status IN (0,1,2,3,4)),
+        CONSTRAINT CK_BS_ReversalOrder_RType  CHECK (Reason_Type IN (1,2,3,4,9)),
+        CONSTRAINT CK_BS_ReversalOrder_Fund   CHECK (Fund > 0)
+    );
+END
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BS_ReversalOrder_Status' AND object_id = OBJECT_ID('dbo.BS_ReversalOrder'))
+    CREATE INDEX IX_BS_ReversalOrder_Status ON dbo.BS_ReversalOrder (Status, Apply_Time DESC);
+/* 同一来源流水只允许存在一张在途冲正单（0 待审 / 1 已通过），避免两张单各自扣一次。
+   过滤唯一索引的谓词不支持 OR/IN，这里用普通索引 + 应用层校验（V0803）兜住，
+   索引列顺序保证“按来源查在途单”是单次 seek。 */
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BS_ReversalOrder_Source' AND object_id = OBJECT_ID('dbo.BS_ReversalOrder'))
+    CREATE INDEX IX_BS_ReversalOrder_Source ON dbo.BS_ReversalOrder (Source_Table, Source_ID, Status);
+GO
+
+/*---------- 23.5 XF_Consume / XF_ConsumeDetail 追加列（只增不删） ----------*/
+/* 三条不写规则（文档 2.4）：不写终端原始流水、不改历史 Data_Type、不物理删除。
+   BS 的四个写动作全部以“新增一条记录 + 旁路列标注来源”实现，故只需 4 个可空列。 */
+IF COL_LENGTH('dbo.XF_Consume','BS_Biz_Type') IS NULL
+    ALTER TABLE dbo.XF_Consume ADD BS_Biz_Type tinyint NULL;
+GO
+IF COL_LENGTH('dbo.XF_Consume','BS_Batch_No') IS NULL
+    ALTER TABLE dbo.XF_Consume ADD BS_Batch_No varchar(20) NULL;
+GO
+IF COL_LENGTH('dbo.XF_Consume','BS_Op_User') IS NULL
+    ALTER TABLE dbo.XF_Consume ADD BS_Op_User varchar(20) NULL;
+GO
+IF COL_LENGTH('dbo.XF_ConsumeDetail','BS_Row_Type') IS NULL
+    ALTER TABLE dbo.XF_ConsumeDetail ADD BS_Row_Type tinyint NULL;
+GO
+/* BS_Biz_Type：1 纠错冲销、2 补录、3 导入、4 冲正，NULL 表示终端写入（历史数据全部为 NULL，语义即“终端写入”）。
+   BS_Row_Type：1 终端明细、2 BS 补录明细。两者都不参与 CS 报表口径。 */
+
+/*---------- 23.6 流水侧索引 ----------*/
+/* 流水页按时间倒序翻页，纠错/冲正按人员回溯，导入回滚按批次号定位。 */
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_XF_Consume_Time_Person' AND object_id = OBJECT_ID('dbo.XF_Consume'))
+    CREATE INDEX IX_XF_Consume_Time_Person ON dbo.XF_Consume (Consume_Time DESC, Person_ID) INCLUDE (Consume_Fund, Data_Type);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_XF_Consume_Batch' AND object_id = OBJECT_ID('dbo.XF_Consume'))
+    CREATE INDEX IX_XF_Consume_Batch ON dbo.XF_Consume (BS_Batch_No) WHERE BS_Batch_No IS NOT NULL;
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_XF_ConsumeDetail_Order' AND object_id = OBJECT_ID('dbo.XF_ConsumeDetail'))
+    CREATE INDEX IX_XF_ConsumeDetail_Order ON dbo.XF_ConsumeDetail (order_no, person_id);
+GO
+
+/*---------- 23.7 只读视图 V_BS_ConsumeFlow（文档 4.2） ----------*/
+/* 列与文档一致，不追加列：明细单独查 XF_ConsumeDetail（按 order_no = COM_No 或 'BS:'+ID_KEY 关联）。
+   视图缺失时才建，已存在不重建，避免覆盖现场对视图的授权。 */
+IF OBJECT_ID(N'dbo.V_BS_ConsumeFlow', N'V') IS NULL
+EXEC(N'CREATE VIEW dbo.V_BS_ConsumeFlow AS
+    SELECT c.ID_KEY AS ID_KEY, c.Person_ID AS Person_ID, p.Person_No AS Person_No, p.Person_Name AS Person_Name,
+           p.Dept_ID AS Dept_ID, d.Dept_Name AS Dept_Name, c.System_No AS System_No, c.Consume_Mode AS Consume_Mode,
+           c.Consume_Time AS Consume_Time, c.Consume_Fund AS Consume_Fund, c.Before_Fund AS Before_Fund,
+           c.Consume_Copy AS Consume_Copy, c.Consume_TimeLen AS Consume_TimeLen, c.Consume_Capacity AS Consume_Capacity,
+           c.Repast_No AS Repast_No, r.Repast_Name AS Repast_Name, c.Ware_ID AS Ware_ID, w.Ware_Name AS Ware_Name,
+           c.MOC_No AS MOC_No, m.MOC_Name AS MOC_Name, c.COM_No AS COM_No, c.Card_Balance AS Card_Balance,
+           c.DB_Balance AS DB_Balance, c.Card_SmallAccount AS Card_SmallAccount, ISNULL(c.Data_Type, 0) AS Data_Type,
+           c.Remark AS Remark, c.Download_Time AS Download_Time, c.OrderID AS OrderID, c.BarCode AS BarCode,
+           c.BS_Biz_Type AS BS_Biz_Type, c.BS_Batch_No AS BS_Batch_No, c.BS_Op_User AS BS_Op_User
+      FROM dbo.XF_Consume c
+      LEFT JOIN dbo.ST_Person p ON p.Person_ID = c.Person_ID
+      LEFT JOIN dbo.ST_Department d ON d.Dept_ID = p.Dept_ID
+      LEFT JOIN dbo.SF_Repast r ON r.Repast_No = c.Repast_No
+      LEFT JOIN dbo.XF_WareInfo w ON w.Ware_ID = c.Ware_ID
+      LEFT JOIN dbo.ST_MOC m ON m.MOC_No = c.MOC_No');
+GO
+
+/*---------- 23.8 菜单：9004 业务处理分组 + 900221–900225 ----------*/
+IF NOT EXISTS (SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID = 9004)
+    INSERT INTO dbo.ST_MenuInfo
+        (Menu_ID, System_No, Menu_No, Menu_Name, Menu_Hint, Para_ID, Call_Mode, Form_Name,
+         ShortKey, Menu_Index, Image_Index, Separator, InToolBar, Remark)
+    VALUES (9004, 'BS', 'BS_XF_02', N'业务处理', N'业务处理', 9002, 1, NULL, NULL, 2, -1, 0, 0, NULL);
+GO
+/* Form_Name 存前端路由，与 21.13 / 22.4 的既有约定一致 */
+DECLARE @BizPages TABLE (
+    Menu_ID INT NOT NULL,
+    Menu_No VARCHAR(20) NOT NULL,
+    Menu_Name NVARCHAR(20) NOT NULL,
+    Form_Name VARCHAR(50) NOT NULL,
+    Menu_Index TINYINT NOT NULL
+);
+INSERT INTO @BizPages (Menu_ID, Menu_No, Menu_Name, Form_Name, Menu_Index) VALUES
+    (900221, 'BS_XF_0201', N'消费流水',       '/consume/records',    1),
+    (900222, 'BS_XF_0202', N'消费纠错',       '/consume/correction', 2),
+    (900223, 'BS_XF_0203', N'手工补消费',     '/consume/manual',     3),
+    (900224, 'BS_XF_0204', N'U盘导入消费',    '/consume/import',     4),
+    (900225, 'BS_XF_0205', N'异常与冲正',     '/consume/reversal',   5);
+INSERT INTO dbo.ST_MenuInfo (Menu_ID, System_No, Menu_No, Menu_Name, Menu_Hint, Para_ID, Call_Mode, Form_Name,
+                             ShortKey, Menu_Index, Image_Index, Separator, InToolBar, Remark)
+SELECT p.Menu_ID, 'BS', p.Menu_No, p.Menu_Name, p.Menu_Name, 9004, 1, p.Form_Name, NULL, p.Menu_Index, -1, 0, 0, NULL
+  FROM @BizPages p
+ WHERE NOT EXISTS (SELECT 1 FROM dbo.ST_MenuInfo m WHERE m.Menu_ID = p.Menu_ID);
+GO
+
+/*---------- 23.9 权限码：13 个动作 ----------*/
+/* 流水 2（查看/导出）、纠错 3（查看/纠错/导出）、补录 2（查看/补消费）、
+   导入 3（查看/导入/导出）、冲正 3（查看/申请/审批）。审批与申请同表不同码，实现“他人审批”。 */
+DECLARE @BizRights TABLE (
+    Menu_ID INT NOT NULL,
+    Right_ID CHAR(1) NOT NULL,
+    Right_Name NVARCHAR(20) NOT NULL,
+    Permission_Code VARCHAR(64) NOT NULL
+);
+INSERT INTO @BizRights (Menu_ID, Right_ID, Right_Name, Permission_Code) VALUES
+    (900221, '0', N'查看',       'consume:record:view'),
+    (900221, '1', N'导出',       'consume:record:export'),
+    (900222, '0', N'查看',       'consume:correction:view'),
+    (900222, '1', N'纠错',       'consume:correction:create'),
+    (900222, '2', N'导出',       'consume:correction:export'),
+    (900223, '0', N'查看',       'consume:manual:view'),
+    (900223, '1', N'补消费',     'consume:manual:create'),
+    (900224, '0', N'查看',       'consume:import:view'),
+    (900224, '1', N'导入',       'consume:import:create'),
+    (900224, '2', N'导出',       'consume:import:export'),
+    (900225, '0', N'查看',       'consume:reversal:view'),
+    (900225, '1', N'冲正申请',   'consume:reversal:create'),
+    (900225, '2', N'冲正审批',   'consume:reversal:approve');
+
+DECLARE @MenuId INT, @RightId CHAR(1), @RightName NVARCHAR(20), @Code VARCHAR(64), @MenuNo VARCHAR(20);
+DECLARE right_cursor CURSOR LOCAL FAST_FORWARD FOR
+    SELECT Menu_ID, Right_ID, Right_Name, Permission_Code FROM @BizRights ORDER BY Menu_ID, Right_ID;
+OPEN right_cursor;
+FETCH NEXT FROM right_cursor INTO @MenuId, @RightId, @RightName, @Code;
+WHILE @@FETCH_STATUS = 0
+BEGIN
+    SELECT @MenuNo = Menu_No FROM dbo.ST_MenuInfo WHERE Menu_ID = @MenuId;
+    IF @MenuNo IS NOT NULL
+    BEGIN
+        IF NOT EXISTS (SELECT 1 FROM dbo.ST_RightValue WHERE Right_ID = @RightId AND Form_Name = @MenuNo)
+            INSERT INTO dbo.ST_RightValue (Right_ID, Form_Name, Right_Name) VALUES (@RightId, @MenuNo, @RightName);
+        IF NOT EXISTS (SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID = @MenuId AND Right_ID = @RightId)
+            INSERT INTO dbo.BS_RightCodeMap (Menu_ID, Right_ID, Permission_Code, Api_Route, Remark)
+            VALUES (@MenuId, @RightId, @Code, NULL, N'BS消费管理业务处理权限码');
+    END
+    FETCH NEXT FROM right_cursor INTO @MenuId, @RightId, @RightName, @Code;
+END
+CLOSE right_cursor;
+DEALLOCATE right_cursor;
+
+/* 权限位字符串按映射表重建（与 21.14 / 22.5 同一写法），避免手写漏位 */
+UPDATE ri
+   SET ri.Right_Values = x.Rights
+  FROM dbo.ST_RightInfo ri
+  JOIN (SELECT m.Menu_ID,
+               STUFF((SELECT '' + mm.Right_ID FROM dbo.BS_RightCodeMap mm
+                       WHERE mm.Menu_ID = m.Menu_ID ORDER BY mm.Right_ID FOR XML PATH('')), 1, 0, '') AS Rights
+          FROM dbo.BS_RightCodeMap m
+         WHERE m.Menu_ID BETWEEN 900221 AND 900225
+         GROUP BY m.Menu_ID) x ON x.Menu_ID = ri.Menu_ID;
+
+INSERT INTO dbo.ST_RightInfo (Menu_ID, Form_Name, Right_Values, Remark)
+SELECT x.Menu_ID, m.Menu_No, x.Rights, N'BS消费管理业务处理权限位'
+  FROM (SELECT m.Menu_ID,
+               STUFF((SELECT '' + mm.Right_ID FROM dbo.BS_RightCodeMap mm
+                       WHERE mm.Menu_ID = m.Menu_ID ORDER BY mm.Right_ID FOR XML PATH('')), 1, 0, '') AS Rights
+          FROM dbo.BS_RightCodeMap m
+         WHERE m.Menu_ID BETWEEN 900221 AND 900225
+         GROUP BY m.Menu_ID) x
+  JOIN dbo.ST_MenuInfo m ON m.Menu_ID = x.Menu_ID
+ WHERE NOT EXISTS (SELECT 1 FROM dbo.ST_RightInfo ri WHERE ri.Menu_ID = x.Menu_ID);
+
+UPDATE rr
+   SET rr.Right_Values = ri.Right_Values
+  FROM dbo.ST_RoleRight rr
+  JOIN dbo.ST_RightInfo ri ON ri.Menu_ID = rr.Menu_ID
+ WHERE rr.Role_No = 'Administrators'
+   AND ri.Menu_ID BETWEEN 900221 AND 900225
+   AND ISNULL(rr.Right_Values, '') <> ri.Right_Values;
+
+INSERT INTO dbo.ST_RoleRight (Role_No, Menu_ID, Right_Values)
+SELECT 'Administrators', ri.Menu_ID, ri.Right_Values
+  FROM dbo.ST_RightInfo ri
+ WHERE ri.Menu_ID BETWEEN 900221 AND 900225
+   AND NOT EXISTS (SELECT 1 FROM dbo.ST_RoleRight rr WHERE rr.Role_No = 'Administrators' AND rr.Menu_ID = ri.Menu_ID);
+GO
+
+/*---------- 23.10 参数（BS_SysConfig） ----------*/
+IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Consume.Reversal.ApproveThreshold')
+    INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
+    VALUES ('Consume.Reversal.ApproveThreshold', '500', N'冲正审批阈值（元）：达到或超过时审批意见必填；任何金额都必须他人审批');
+IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Consume.Except.FundThreshold')
+    INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
+    VALUES ('Consume.Except.FundThreshold', '100', N'异常清单“超额”判定阈值（元），另叠加该机 Limit_Fund');
+IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Consume.Import.MaxRows')
+    INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
+    VALUES ('Consume.Import.MaxRows', '50000', N'单次 U 盘导入的最大行数，超出请拆分文件');
+IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Consume.Manual.SeparateRow')
+    INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
+    VALUES ('Consume.Manual.SeparateRow', '1', N'手工补消费是否强制写一条明细（1 是，保证主记录金额=明细之和）');
+IF NOT EXISTS (SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key = 'Consume.Import.AllowDuplicate')
+    INSERT INTO dbo.BS_SysConfig (Config_Key, Config_Value, Remark)
+    VALUES ('Consume.Import.AllowDuplicate', '0', N'是否允许重复导入同一文件（按 SHA256 判定，0 拦截）');
+GO
+
+/*---------- 23.11 自愈：历史流水的旁路列保持 NULL ----------*/
+/* 历史 XF_Consume 行的 BS_Biz_Type 全为 NULL，代码把 NULL 解释为“终端写入”，不需要回填；
+   本节只把“导入成功但批次状态停在 3（执行中）”的历史批次收尾，避免页面永远显示执行中。 */
+IF OBJECT_ID(N'dbo.BS_ImportBatch', N'U') IS NOT NULL
+BEGIN
+    UPDATE b
+       SET b.Status = 5,
+           b.End_Time = ISNULL(b.End_Time, GETDATE()),
+           b.Error_Msg = ISNULL(b.Error_Msg, N'服务重启时批次仍为执行中，已标记失败，请重新上传')
+      FROM dbo.BS_ImportBatch b
+     WHERE b.Status = 3
+       AND ISNULL(b.Start_Time, GETDATE()) < DATEADD(HOUR, -2, GETDATE());
+END
+GO
+
+/*---------- 23.12 校验（只读，执行后人工核对） ----------*/
+-- 23.12.1 新增对象是否齐备：期望 4 表全非空、2 个视图/列检查非空
+-- SELECT OBJECT_ID('dbo.BS_BizOpLog','U') AS BizOpLog, OBJECT_ID('dbo.BS_ImportBatch','U') AS ImportBatch,
+--        OBJECT_ID('dbo.BS_ImportItem','U') AS ImportItem, OBJECT_ID('dbo.BS_ReversalOrder','U') AS ReversalOrder,
+--        OBJECT_ID('dbo.V_BS_ConsumeFlow','V') AS ConsumeFlowView,
+--        COL_LENGTH('dbo.XF_Consume','BS_Biz_Type') AS BizType, COL_LENGTH('dbo.XF_Consume','BS_Batch_No') AS BatchNo,
+--        COL_LENGTH('dbo.XF_Consume','BS_Op_User') AS OpUser, COL_LENGTH('dbo.XF_ConsumeDetail','BS_Row_Type') AS RowType;
+
+-- 23.12.2 4 个可空列应为 NULL 且无默认约束（有默认值会污染 CS 端插入的语义）
+-- SELECT c.name, c.is_nullable, dc.name AS DefaultConstraint
+--   FROM sys.columns c LEFT JOIN sys.default_constraints dc ON dc.object_id = c.object_id AND dc.parent_column_id = c.column_id
+--  WHERE c.object_id = OBJECT_ID('dbo.XF_Consume') AND c.name LIKE 'BS[_]%';
+
+-- 23.12.3 菜单与权限：期望 5 个叶子菜单、13 条权限码
+-- SELECT COUNT(1) AS Menus FROM dbo.ST_MenuInfo WHERE Menu_ID BETWEEN 900221 AND 900225 AND System_No = 'BS';
+-- SELECT COUNT(1) AS Rights FROM dbo.BS_RightCodeMap
+--  WHERE Permission_Code IN ('consume:record:view','consume:record:export','consume:correction:view',
+--        'consume:correction:create','consume:correction:export','consume:manual:view','consume:manual:create',
+--        'consume:import:view','consume:import:create','consume:import:export','consume:reversal:view',
+--        'consume:reversal:create','consume:reversal:approve');
+
+-- 23.12.4 权限位应与映射表一致（逐菜单比对，结果集为空才正确）
+-- SELECT m.Menu_ID, m.Rights AS FromMap, ri.Right_Values AS InRightInfo
+--   FROM (SELECT Menu_ID,
+--                STUFF((SELECT '' + Right_ID FROM dbo.BS_RightCodeMap mm
+--                        WHERE mm.Menu_ID = x.Menu_ID ORDER BY Right_ID FOR XML PATH('')),1,0,'') AS Rights
+--           FROM dbo.BS_RightCodeMap x WHERE x.Menu_ID BETWEEN 900221 AND 900225 GROUP BY Menu_ID) m
+--   LEFT JOIN dbo.ST_RightInfo ri ON ri.Menu_ID = m.Menu_ID
+--  WHERE ISNULL(ri.Right_Values,'') <> m.Rights;
+
+-- 23.12.5 在途冲正单不应重复（同来源流水最多 1 张）
+-- SELECT Source_Table, Source_ID, COUNT(1) AS Cnt FROM dbo.BS_ReversalOrder
+--  WHERE Status IN (0,1) GROUP BY Source_Table, Source_ID HAVING COUNT(1) > 1;
+
+-- 23.12.6 视图列序应与文档 4.2 一致（30 列）
+-- SELECT COUNT(1) AS ViewColumns FROM sys.columns WHERE object_id = OBJECT_ID('dbo.V_BS_ConsumeFlow');
+
+/*---------- 23.13 回退（危险，需先备份 BS_BizOpLog / BS_ImportBatch / BS_ImportItem / BS_ReversalOrder） ----------*/
+/*
+-- 1) 菜单与权限（只删本节新增项）
+-- DELETE FROM dbo.ST_RoleRight WHERE Menu_ID BETWEEN 900221 AND 900225 AND Role_No = 'Administrators';
+-- DELETE FROM dbo.ST_RightInfo  WHERE Menu_ID BETWEEN 900221 AND 900225;
+-- DELETE FROM dbo.BS_RightCodeMap WHERE Menu_ID BETWEEN 900221 AND 900225;
+-- DELETE FROM dbo.ST_RightValue WHERE Form_Name IN ('BS_XF_0201','BS_XF_0202','BS_XF_0203','BS_XF_0204','BS_XF_0205');
+-- DELETE FROM dbo.ST_MenuInfo   WHERE Menu_ID BETWEEN 900221 AND 900225 AND System_No = 'BS';
+-- DELETE FROM dbo.ST_MenuInfo   WHERE Menu_ID = 9004 AND System_No = 'BS';
+
+-- 2) 参数
+-- DELETE FROM dbo.BS_SysConfig WHERE Config_Key IN ('Consume.Reversal.ApproveThreshold','Consume.Except.FundThreshold',
+--        'Consume.Import.MaxRows','Consume.Manual.SeparateRow','Consume.Import.AllowDuplicate');
+
+-- 3) 视图与索引
+-- DROP VIEW  dbo.V_BS_ConsumeFlow;
+-- DROP INDEX IX_XF_Consume_Time_Person ON dbo.XF_Consume;
+-- DROP INDEX IX_XF_Consume_Batch       ON dbo.XF_Consume;
+-- DROP INDEX IX_XF_ConsumeDetail_Order ON dbo.XF_ConsumeDetail;
+
+-- 4) 新增列（前提：BS 写入的流水已按 23.12 导出留档；删列会丢掉“哪条是纠错/补录/导入/冲正”的标注）
+-- ALTER TABLE dbo.XF_Consume       DROP COLUMN BS_Biz_Type, BS_Batch_No, BS_Op_User;
+-- ALTER TABLE dbo.XF_ConsumeDetail DROP COLUMN BS_Row_Type;
+
+-- 5) 4 张 BS 表（先确认数据已导出）
+-- DROP TABLE dbo.BS_ReversalOrder, dbo.BS_ImportItem, dbo.BS_ImportBatch, dbo.BS_BizOpLog;
+
+回退检查清单：
+  a) ST_MenuInfo 中 900221–900225 与 9004 均已不存在；
+  b) BS_RightCodeMap 中 consume:record:% / consume:correction:% / consume:manual:% / consume:import:% /
+     consume:reversal:% 均为 0 条，consume: 前缀总数回到 47 条；
+  c) XF_Consume 无 BS_ 前缀列后，CS 端消费流水窗体（SF_0301）能正常打开与导出；
+  d) 新前端已回退（否则 5 个页面会因缺接口报 404，菜单也不可见）；
+  e) ST_Card 余额已与服务端对账一致（回退不会自动冲回已执行的正负流水，需先按留痕表核对）。
+*/

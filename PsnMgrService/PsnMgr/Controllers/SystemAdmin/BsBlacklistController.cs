@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.SqlClient;
 using System.Globalization;
@@ -129,7 +129,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         [HttpGet]
         [Route("card/{cardNo}")]
         [BsRequire("system:blacklist:view", "card:blacklist:view")]
-        public IHttpActionResult CardLookup(string cardNo)
+        public IHttpActionResult CardLookup(string cardNo = null)
         {
             var no = (cardNo ?? string.Empty).Trim();
             if (no.Length == 0) return BsApi.BadRequest("请输入卡号");

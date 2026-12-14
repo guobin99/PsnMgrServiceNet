@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.Entity;
 using System.Linq;
@@ -68,7 +68,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         [HttpGet]
         [Route("{roleNo}")]
         [BsRequire("system:role:view")]
-        public async Task<IHttpActionResult> Get(string roleNo)
+        public async Task<IHttpActionResult> Get(string roleNo = null)
         {
             using (var db = new PsnMgrEntities())
             {
@@ -252,7 +252,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         [HttpGet]
         [Route("{roleNo}/members")]
         [BsRequire("system:role:view")]
-        public async Task<IHttpActionResult> Members(string roleNo)
+        public async Task<IHttpActionResult> Members(string roleNo = null)
         {
             using (var db = new PsnMgrEntities())
             using (var bs = new BsDbContext())

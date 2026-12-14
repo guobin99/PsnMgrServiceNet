@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.SqlClient;
 using System.Globalization;
@@ -390,7 +390,7 @@ namespace PsnMgr.Controllers.Card
         [BsRequire(
             "card:report:cashier:export", "card:report:balance:export", "card:report:cardState:export",
             "card:report:fundDetail:export", "card:report:roster:export")]
-        public IHttpActionResult Job(string jobNo)
+        public IHttpActionResult Job(string jobNo = null)
         {
             using (var db = SqlAccess.Open())
             {
@@ -411,7 +411,7 @@ namespace PsnMgr.Controllers.Card
         [BsRequire(
             "card:report:cashier:export", "card:report:balance:export", "card:report:cardState:export",
             "card:report:fundDetail:export", "card:report:roster:export")]
-        public IHttpActionResult JobDownload(string jobNo)
+        public IHttpActionResult JobDownload(string jobNo = null)
         {
             using (var db = SqlAccess.Open())
             {

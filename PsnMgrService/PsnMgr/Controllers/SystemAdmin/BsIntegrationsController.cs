@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.SqlClient;
 using System.Diagnostics;
@@ -37,7 +37,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         [HttpGet]
         [Route("")]
         [BsRequire("system:integration:view")]
-        public IHttpActionResult List(string type, string keyword)
+        public IHttpActionResult List(string type = null, string keyword = null)
         {
             using (var db = SqlAccess.Open())
             {
@@ -62,7 +62,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         [HttpGet]
         [Route("{code}")]
         [BsRequire("system:integration:view")]
-        public IHttpActionResult Get(string code)
+        public IHttpActionResult Get(string code = null)
         {
             using (var db = SqlAccess.Open())
             {
@@ -352,7 +352,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         [HttpGet]
         [Route("tasks")]
         [BsRequire("system:integration:view")]
-        public IHttpActionResult Tasks(string endpointCode, string keyword)
+        public IHttpActionResult Tasks(string endpointCode = null, string keyword = null)
         {
             using (var db = SqlAccess.Open())
             {

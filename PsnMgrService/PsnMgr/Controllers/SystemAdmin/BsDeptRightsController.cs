@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.Entity;
 using System.Linq;
@@ -17,7 +17,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         [HttpGet]
         [Route("{userNo}")]
         [BsRequire("system:deptRight:view")]
-        public async Task<IHttpActionResult> Get(string userNo)
+        public async Task<IHttpActionResult> Get(string userNo = null)
         {
             using (var db = new PsnMgrEntities())
             using (var bs = new BsDbContext())
@@ -158,7 +158,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         [HttpGet]
         [Route("{userNo}/preview")]
         [BsRequire("system:deptRight:view")]
-        public async Task<IHttpActionResult> Preview(string userNo, byte scopeType = 3, string deptIds = null)
+        public async Task<IHttpActionResult> Preview(string userNo = null, byte scopeType = 3, string deptIds = null)
         {
             if (scopeType < 1 || scopeType > 3) scopeType = 3;
             using (var db = new PsnMgrEntities())

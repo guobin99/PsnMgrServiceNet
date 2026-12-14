@@ -67,7 +67,7 @@ SELECT RTRIM(t.Type_No)     AS typeNo,
         [HttpGet]
         [Route("{typeNo}")]
         [BsRequire("card:accountType:view")]
-        public IHttpActionResult Detail(string typeNo)
+        public IHttpActionResult Detail(string typeNo = null)
         {
             var no = CardBiz.NormalizeTypeNo(typeNo);
             using (var db = SqlAccess.Open())

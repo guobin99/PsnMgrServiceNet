@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.SqlClient;
 using System.Globalization;
@@ -431,7 +431,7 @@ ORDER BY t.RowNum";
         [HttpGet]
         [Route("export")]
         [BsRequire("card:dept:export")]
-        public IHttpActionResult Export(int? deptId, bool includeChildren = true, bool includeDisabled = false)
+        public IHttpActionResult Export(int? deptId = null, bool includeChildren = true, bool includeDisabled = false)
         {
             using (var db = SqlAccess.Open())
             {

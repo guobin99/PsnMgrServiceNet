@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.Entity;
 using System.Linq;
@@ -140,7 +140,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         [HttpGet]
         [Route("{userNo}")]
         [BsRequire("system:operator:view")]
-        public async Task<IHttpActionResult> Get(string userNo)
+        public async Task<IHttpActionResult> Get(string userNo = null)
         {
             using (var db = new PsnMgrEntities())
             using (var bs = new BsDbContext())

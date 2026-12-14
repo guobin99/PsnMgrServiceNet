@@ -104,7 +104,7 @@ namespace PsnMgr.Controllers.SystemAdmin
         [HttpGet]
         [Route("{userNo}")]
         [BsRequire("card:cashierAuth:view", "system:cashierAuth:view")]
-        public async Task<IHttpActionResult> Get(string userNo)
+        public async Task<IHttpActionResult> Get(string userNo = null)
         {
             using (var db = new PsnMgrEntities())
             using (var bs = new BsDbContext())
