@@ -283,6 +283,7 @@
     <Compile Include="Controllers\Card\BsPayOrdersController.cs" />
     <Compile Include="Controllers\Card\BsReportsController.cs" />
     <Compile Include="Controllers\Card\BsRechargesController.cs" />
+    <Compile Include="Controllers\Card\BsBalanceAdjustController.cs" />
     <Compile Include="Controllers\Card\BsSubsidiesController.cs" />
     <Compile Include="Controllers\Card\BsTransfersController.cs" />
     <Compile Include="Controllers\Card\BsWithdrawsController.cs" />
@@ -312,6 +313,8 @@
     <Compile Include="Controllers\Consume\BsConsumeKeyValuesController.cs" />
     <Compile Include="Controllers\Consume\BsConsumeMocModesController.cs" />
     <Compile Include="Controllers\Consume\BsConsumeRepastsController.cs" />
+    <Compile Include="Controllers\Consume\BsConsumeSummaryController.cs" />
+    <Compile Include="Controllers\Consume\BsConsumeReportController.cs" />
     <Compile Include="Controllers\Consume\BsConsumeReversalController.cs" />
     <Compile Include="Controllers\Consume\BsConsumeImportController.cs" />
     <Compile Include="Controllers\Consume\BsConsumeManualController.cs" />
@@ -1119,11 +1122,13 @@
     <Compile Include="Services\BsSqlAccess.cs" />
     <Compile Include="Services\BsConfigSupport.cs" />
     <Compile Include="Services\BsConsumeSupport.cs" />
+    <Compile Include="Services\BsConsumeReportSupport.cs" />
     <Compile Include="Services\BsConsumeBizSupport.cs" />
     <Compile Include="Services\BsMocStateSupport.cs" />
     <Compile Include="Services\BsBioBatchSupport.cs" />
     <Compile Include="Services\BsCardSupport.cs" />
     <Compile Include="Services\CardReaderSupport.cs" />
+    <Compile Include="Services\BalanceArrearsSupport.cs" />
     <Compile Include="Services\BsCardAccountSupport.cs" />
     <Compile Include="Services\BsCardFundSupport.cs" />
     <Compile Include="Services\BsCardReportSupport.cs" />

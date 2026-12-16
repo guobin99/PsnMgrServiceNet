@@ -75,7 +75,8 @@ namespace PsnMgr.Controllers.Consume
 
             var items = db.Query<ConsumeMocStateRow>(SelectSql + where + " ORDER BY LEN(m.MOC_No), m.MOC_No",
                 parameters.ToArray());
-            foreach (var item in items) Fill(item);
+            var modeLabels = BsConsumeModeCatalog.Load(db).ToDictionary(item => item.value, item => item.label);
+            foreach (var item in items) Fill(item, modeLabels);
 
             var keep = ConsumeCollectLog.KeepMinutes(db);
             var logSwitch = db.Scalar("SELECT TOP 1 Config_Value FROM dbo.BS_SysConfig WHERE Config_Key = 'ISSHOWXFLOG'") as string;
@@ -113,7 +114,7 @@ namespace PsnMgr.Controllers.Consume
             var db = OpenDb();
             var row = db.QuerySingle<ConsumeMocStateRow>(SelectSql + " AND m.MOC_No = @no", SqlSession.P("@no", no));
             if (row == null) return BsApi.Fail((System.Net.HttpStatusCode)404, "40404", "终端不存在或不属于消费子系统");
-            Fill(row);
+            Fill(row, BsConsumeModeCatalog.Load(db).ToDictionary(item => item.value, item => item.label));
 
             var recent = db.Query<ConsumeCollectLogRow>(@"
 SELECT TOP 20 Id_Key AS idKey, Log_DateTime AS logTime, Log_Msg AS message
@@ -468,7 +469,7 @@ SELECT COUNT(1) FROM dbo.ST_MOC
             return string.Format(CultureInfo.InvariantCulture, "{0}:{1}（{2}）", address.host, address.port, address.source);
         }
 
-        private static void Fill(ConsumeMocStateRow item)
+        private static void Fill(ConsumeMocStateRow item, Dictionary<int, string> modeLabels)
         {
             item.useTypeLabel = ConsumeMoc.Label(item.useType);
             item.commStatusText = item.commStatus == 1 ? "联机" : "脱机";
@@ -485,13 +486,13 @@ SELECT COUNT(1) FROM dbo.ST_MOC
                 case 5: item.lastJobText = "待人工"; break;
                 default: item.lastJobText = "未知"; break;
             }
-            switch (item.consumeMode)
+            if (!modeLabels.ContainsKey(item.consumeMode))
             {
-                case 0: item.consumeModeText = "记次"; break;
-                case 1: item.consumeModeText = "记份"; break;
-                case 2: item.consumeModeText = "键值"; break;
-                case 3: item.consumeModeText = "金额"; break;
-                default: item.consumeModeText = "未知"; break;
+                item.consumeModeText = "模式" + item.consumeMode.ToString(CultureInfo.InvariantCulture);
+            }
+            else
+            {
+                item.consumeModeText = modeLabels[item.consumeMode];
             }
 
             item.busy = item.runningJobs > 0 || MocJob.IsBusy(item.commContent);

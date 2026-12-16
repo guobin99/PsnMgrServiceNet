@@ -262,7 +262,7 @@ namespace PsnMgr.Controllers.Consume
         [HttpDelete]
         [Route("{typeNo}")]
         [BsRequire("consume:menu:delete", "consume:ware:delete")]
-        public IHttpActionResult Delete(string typeNo, string usage)
+        public IHttpActionResult Delete(string typeNo, string usage = null)
         {
             if (!CheckUsage(usage, "delete", out var denied)) return denied;
             var menu = IsMenu(usage);

@@ -210,7 +210,9 @@ SELECT TOP 10 ID_KEY AS idKey, Op_Type AS opType, Before_State AS beforeState, A
                 var state = snapshot.cardState ?? 0;
                 var balance = snapshot.balance ?? 0m;
                 var icBalance = snapshot.icBalance ?? 0m;
-                var mismatch = Math.Abs(balance - icBalance) > 0.009m;
+                var arrears = BalanceArrearsBiz.ActiveSum(db, personId);
+                var mismatch = Math.Abs(balance - icBalance) > 0.009m
+                    && !(arrears > 0m && Math.Abs((icBalance + arrears) - balance) <= 0.01m);
 
                 return BsApi.Ok(new
                 {
@@ -648,15 +650,15 @@ SELECT * FROM (
             if (selected.Contains("SUPPLY"))
                 union.Append(@"
 UNION ALL SELECT f.Supply_Date AS flowTime, 'SUPPLY' AS flowType, f.Supply_Fund AS amount, 'IN' AS direction,
-       f.Card_Balance AS balance, '操作后余额' AS balanceLabel, f.User_No AS opUser, f.Remark AS remark, 'ST_SupplyFund' AS sourceTable
+       f.Card_Balance AS balance, '操作前余额' AS balanceLabel, f.User_No AS opUser, f.Remark AS remark, 'ST_SupplyFund' AS sourceTable
   FROM dbo.ST_SupplyFund f WHERE f.Person_ID = @id AND f.Supply_Date >= @start AND f.Supply_Date < @end");
             if (selected.Contains("TAKE"))
                 union.Append(@"
-UNION ALL SELECT f.Take_Date, 'TAKE', f.Take_Fund, 'OUT', f.Card_Balance, '操作后余额', f.User_No, f.Remark, 'ST_TakeFund'
+UNION ALL SELECT f.Take_Date, 'TAKE', f.Take_Fund, 'OUT', f.Card_Balance, '操作前余额', f.User_No, f.Remark, 'ST_TakeFund'
   FROM dbo.ST_TakeFund f WHERE f.Person_ID = @id AND f.Take_Date >= @start AND f.Take_Date < @end");
             if (selected.Contains("TRANSFER"))
                 union.Append(@"
-UNION ALL SELECT f.Transfer_Date, 'TRANSFER', f.Transfer_Fund, 'INNER', f.Card_Balance, '操作后余额', f.User_No, f.Remark, 'ST_TransferAccount'
+UNION ALL SELECT f.Transfer_Date, 'TRANSFER', f.Transfer_Fund, 'INNER', f.Card_Balance, '操作前余额', f.User_No, f.Remark, 'ST_TransferAccount'
   FROM dbo.ST_TransferAccount f WHERE f.Person_ID = @id AND f.Transfer_Date >= @start AND f.Transfer_Date < @end");
             if (selected.Contains("SUBSIDY"))
                 union.Append(@"

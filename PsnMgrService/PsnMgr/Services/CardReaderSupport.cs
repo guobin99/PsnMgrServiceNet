@@ -60,6 +60,7 @@ namespace PsnMgr.Bs
         public decimal balance { get; set; }
         public decimal smallBalance { get; set; }
         public decimal icBalance { get; set; }
+        public decimal arrearsFund { get; set; }
         public bool canWrite { get; set; }
         public string reason { get; set; }
     }
@@ -176,6 +177,7 @@ SELECT TOP 1 p.Person_ID              AS personId,
             result.balance = row.balance ?? 0m;
             result.smallBalance = row.smallBalance ?? 0m;
             result.icBalance = row.icBalance ?? 0m;
+            result.arrearsFund = row.personId > 0 ? BalanceArrearsBiz.ActiveSum(db, row.personId) : 0m;
             result.isIcCard = CardBiz.IsIcCardType(row.typeNo) || CardBiz.IsIcCardType(row.infoCardType);
             result.cardStateText = CardState.Text(row.cardState);
 

@@ -158,7 +158,7 @@ namespace PsnMgr.Controllers.Api
 
         /// <summary>订单查询兜底（前端支付后轮询；查到 SUCCESS 即入账）</summary>
         [Authorize, HttpGet, Route("query")]
-        public async Task<IHttpActionResult> Query(string outTradeNo, string scene = "h5")
+        public async Task<IHttpActionResult> Query(string outTradeNo = null, string scene = "h5")
         {
             if (string.IsNullOrWhiteSpace(outTradeNo))
                 return Ok(new { success = false, msg = "订单号不能为空", tradeState = "" });

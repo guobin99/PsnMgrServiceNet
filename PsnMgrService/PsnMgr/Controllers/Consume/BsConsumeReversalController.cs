@@ -36,8 +36,8 @@ namespace PsnMgr.Controllers.Consume
         [HttpGet]
         [Route("exceptions")]
         [BsRequire("consume:reversal:view")]
-        public IHttpActionResult Exceptions(string type, DateTime? beginTime, DateTime? endTime,
-            string mocNo, string cardNo, int? handleStatus,
+        public IHttpActionResult Exceptions(string type = null, DateTime? beginTime = null, DateTime? endTime = null,
+            string mocNo = null, string cardNo = null, int? handleStatus = null,
             int page = 1, int pageSize = 50)
         {
             var db = SqlAccess.Open();
@@ -217,8 +217,8 @@ namespace PsnMgr.Controllers.Consume
         [HttpGet]
         [Route("orders")]
         [BsRequire("consume:reversal:view")]
-        public IHttpActionResult Orders(int? status, string keyword, DateTime? beginTime,
-            DateTime? endTime, int page = 1, int pageSize = 50)
+        public IHttpActionResult Orders(int? status = null, string keyword = null, DateTime? beginTime = null,
+            DateTime? endTime = null, int page = 1, int pageSize = 50)
         {
             var db = SqlAccess.Open();
             try
@@ -304,12 +304,19 @@ namespace PsnMgr.Controllers.Consume
      ORDER BY Log_ID", SqlSession.P("@id", order.reversalNo.GetHashCode()), SqlSession.P("@no", "%" + order.reversalNo + "%"));
 
                 var executable = order.status == 1;
+                // IC 卡物理写卡信息（与充值/取款同口径）：真实卡号仅用于写卡校验
+                var card = ConsumeCard.Get(db, order.personId);
+                var writeBalance = (card != null ? card.cardBalance : 0m) + order.fund;
                 return BsApi.Ok(new
                 {
                     order,
                     source,
                     logs,
                     executable,
+                    cardNoFull = card != null ? card.cardNo : null,
+                    requireCardWrite = card != null && ConsumeCardWrite.IsRequired(db, card),
+                    isIcCard = card != null && ConsumeCardWrite.IsIcCard(db, card),
+                    writeBalance,
                     canApprove = order.status == 0,
                     threshold = ConsumeBiz.ParamDecimal(db, "Consume.Reversal.ApproveThreshold", 500m),
                     timeline = new object[]
@@ -438,7 +445,7 @@ namespace PsnMgr.Controllers.Consume
         [HttpPost]
         [Route("orders/{reversalNo}/execute")]
         [BsRequire("consume:reversal:create")]
-        public IHttpActionResult Execute(string reversalNo)
+        public IHttpActionResult Execute(string reversalNo, ConsumeReversalExecuteRequest request)
         {
             var db = SqlAccess.Open();
             var traceId = ConsumeBiz.TraceId();
@@ -458,6 +465,11 @@ namespace PsnMgr.Controllers.Consume
                 if (card == null) return BsApi.Fail((HttpStatusCode)409, "40903", "人员卡账户不存在");
                 if ((card.cardState ?? 0) != 0) return BsApi.Fail((HttpStatusCode)409, "40903", "卡状态异常，不能冲正");
 
+                // IC 卡资金安全：必须先写物理卡且卡号匹配，才允许记账（与充值/取款同口径）
+                string cwCode2, cwMsg2;
+                if (!ConsumeCardWrite.Check(db, card, request != null && request.cardWritten, request != null ? request.writeCardNo : null, out cwCode2, out cwMsg2))
+                    return BsApi.Fail((HttpStatusCode)422, cwCode2, cwMsg2);
+
                 db.Begin();
                 try
                 {
@@ -472,23 +484,26 @@ namespace PsnMgr.Controllers.Consume
                     }
 
                     // 2. 反向流水（Data_Type=3、BS_Biz_Type=4、Trace 指向冲正单）
+                    // 字段口径：Before_Fund=本条流水消费金额（冲销为负）；Card_Balance=回退后卡上余额（IC 取 IC_Balance+refund，ID 取库余额）；DB_Balance=回退后库余额
                     var smallRefund = ConsumeBiz.SmallAccountRefund(order.fund, source.smallAccount);
+                    var dbBalanceAfter = card.cardBalance + order.fund;
+                    var cardBalanceAfter = ConsumeCardWrite.IsIcCard(db, card) ? (card.icBalance ?? 0m) + order.fund : dbBalanceAfter;
                     db.Exec(@"
     INSERT INTO dbo.XF_Consume
           (Person_ID, System_No, Consume_Mode, Consume_Time, Consume_Fund, Before_Fund, Consume_Copy, Consume_TimeLen,
            Consume_Capacity, Repast_No, Ware_ID, MOC_No, COM_No, Card_Balance, DB_Balance, Card_SmallAccount,
            Data_Type, Remark, BS_Biz_Type, BS_Op_User)
-    VALUES (@person, @system, @mode, GETDATE(), -@fund, @balance, 0, 0, 0, @repast, @ware, @moc, NULL,
-            @after, @after, @smallAfter, 3, @remark, 4, @user)",
+    VALUES (@person, @system, @mode, GETDATE(), -@fund, -@fund, 0, 0, 0, @repast, @ware, @moc, NULL,
+            @cardBalanceAfter, @dbBalanceAfter, @smallAfter, 3, @remark, 4, @user)",
                         SqlSession.P("@person", order.personId),
                         SqlSession.P("@system", source.systemNo ?? "SF"),
                         SqlSession.P("@mode", source.consumeMode),
                         SqlSession.P("@fund", order.fund),
-                        SqlSession.P("@balance", card.cardBalance),
+                        SqlSession.P("@cardBalanceAfter", cardBalanceAfter),
+                        SqlSession.P("@dbBalanceAfter", dbBalanceAfter),
                         SqlSession.P("@repast", source.repastNo),
                         SqlSession.P("@ware", source.wareId),
                         SqlSession.P("@moc", source.mocNo),
-                        SqlSession.P("@after", card.cardBalance + order.fund),
                         SqlSession.P("@smallAfter", (card.smallBalance ?? 0m) + smallRefund),
                         SqlSession.P("@remark", ConsumeBiz.Cut(reversalNo, 20)),
                         SqlSession.P("@user", ConsumeBiz.Cut(CurrentUser, 20)));
@@ -506,7 +521,7 @@ namespace PsnMgr.Controllers.Consume
 
                     ConsumeBizLog.Write(db, traceId, ConsumeBizLog.OpReversal, "BS_ReversalOrder", reversalNo.GetHashCode(),
                         before: new { status = 1, sourceId = source.idKey, cardBalance = card.cardBalance },
-                        after: new { status = 2, newId = execId, reversalNo, fund = order.fund, smallRefund, cardBalance = after },
+                        after: new { status = 2, newId = execId, reversalNo, fund = order.fund, smallRefund, cardBalance = after, cardWritten = request != null && request.cardWritten },
                         fundDelta: order.fund,
                         balanceAfter: after == null ? null : (decimal?)Convert.ToDecimal(after, CultureInfo.InvariantCulture),
                         operatorNo: CurrentUser, remark: "执行冲正");
@@ -756,6 +771,13 @@ namespace PsnMgr.Controllers.Consume
         public decimal? fund { get; set; }
         public int? reasonType { get; set; }
         public string reason { get; set; }
+    }
+
+    /// <summary>执行冲正的可选请求体：IC 卡写卡凭据（兼容旧的空 body 调用）。</summary>
+    public class ConsumeReversalExecuteRequest
+    {
+        public bool cardWritten { get; set; }
+        public string writeCardNo { get; set; }
     }
 
     public class ConsumeReversalDecisionRequest

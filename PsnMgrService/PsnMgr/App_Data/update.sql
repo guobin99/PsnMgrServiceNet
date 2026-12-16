@@ -5482,8 +5482,14 @@ GO
 /* 流水页按时间倒序翻页，纠错/冲正按人员回溯，导入回滚按批次号定位。 */
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_XF_Consume_Time_Person' AND object_id = OBJECT_ID('dbo.XF_Consume'))
     CREATE INDEX IX_XF_Consume_Time_Person ON dbo.XF_Consume (Consume_Time DESC, Person_ID) INCLUDE (Consume_Fund, Data_Type);
+/* 2026-12-14：IX_XF_Consume_Batch 原为筛选索引（WHERE BS_Batch_No IS NOT NULL）。
+   CS 遗留过程 XF_pd_UploadConsumeCache 以 QUOTED_IDENTIFIER=OFF 创建，过程内
+   INSERT INTO XF_Consume 命中筛选索引时报 1934（SET 选项 QUOTED_IDENTIFIER 不正确）。
+   调用会话 SET ON 对过程无效（过程按创建时捕获的 SET 执行），故改为普通索引。 */
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_XF_Consume_Batch' AND object_id = OBJECT_ID('dbo.XF_Consume') AND filter_definition IS NOT NULL)
+    DROP INDEX IX_XF_Consume_Batch ON dbo.XF_Consume;
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_XF_Consume_Batch' AND object_id = OBJECT_ID('dbo.XF_Consume'))
-    CREATE INDEX IX_XF_Consume_Batch ON dbo.XF_Consume (BS_Batch_No) WHERE BS_Batch_No IS NOT NULL;
+    CREATE INDEX IX_XF_Consume_Batch ON dbo.XF_Consume (BS_Batch_No);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_XF_ConsumeDetail_Order' AND object_id = OBJECT_ID('dbo.XF_ConsumeDetail'))
     CREATE INDEX IX_XF_ConsumeDetail_Order ON dbo.XF_ConsumeDetail (order_no, person_id);
 GO
@@ -5724,4 +5730,375 @@ GO
   c) XF_Consume 无 BS_ 前缀列后，CS 端消费流水窗体（SF_0301）能正常打开与导出；
   d) 新前端已回退（否则 5 个页面会因缺接口报 404，菜单也不可见）；
   e) ST_Card 余额已与服务端对账一致（回退不会自动冲回已执行的正负流水，需先按留痕表核对）。
+*/
+
+/*==============================================================================
+  第 24 节  余额校准与挂账（卡务中心-资金业务）
+  - 新增 BS_BalanceAdjustOrder（校准单）、BS_BalanceArrears（挂账）两张表
+  - 新增菜单 910307「余额校准」与权限码 card:adjust:view/create/approve
+  - 复核规则：普通账号须双人复核（提交人≠复核人）；Admin（账号 Admin 或角色 Administrators）为最高权限，可同时作为提交人和复核人
+  - 并发控制：同一人员同时只允许一张待复核/待执行校准单；执行时若存在更新校准单或库内快照已变化则拒绝，避免旧单覆盖新余额
+  - 脚本幂等，可重复执行；不使用计算列/筛选索引以外的特性，兼容 SQL Server 2008 R2
+==============================================================================*/
+IF OBJECT_ID('dbo.BS_BalanceAdjustOrder', 'U') IS NULL
+    CREATE TABLE dbo.BS_BalanceAdjustOrder (
+        ID_KEY         BIGINT IDENTITY(1,1) NOT NULL,
+        Person_ID      INT           NOT NULL,
+        Card_No        VARCHAR(12)   NULL,
+        Basis          VARCHAR(20)   NOT NULL CONSTRAINT DF_BS_BAOrder_Basis DEFAULT ('CARD_BALANCE'),
+        Card_Read      MONEY         NULL,
+        Card_Balance   MONEY         NULL,
+        Write_Balance  MONEY         NULL,
+        Arrears_Fund   MONEY         NULL CONSTRAINT DF_BS_BAOrder_Arrears DEFAULT (0),
+        Reason         VARCHAR(100)  NULL,
+        Status         TINYINT       NOT NULL CONSTRAINT DF_BS_BAOrder_Status DEFAULT (0), -- 0待审 1通过 2已执行 3驳回
+        Apply_User     VARCHAR(20)   NOT NULL,
+        Apply_Time     DATETIME      NOT NULL CONSTRAINT DF_BS_BAOrder_ApplyTime DEFAULT (GETDATE()),
+        Approve_User   VARCHAR(20)   NULL,
+        Approve_Time   DATETIME      NULL,
+        Approve_Remark VARCHAR(200)  NULL,
+        Execute_Time   DATETIME      NULL,
+        Exec_Log_ID    BIGINT        NULL,
+        Arrears_ID     BIGINT        NULL,
+        Request_No     VARCHAR(40)   NULL,
+        CONSTRAINT PK_BS_BalanceAdjustOrder PRIMARY KEY CLUSTERED (ID_KEY ASC)
+    );
+GO
+IF OBJECT_ID('dbo.BS_BalanceAdjustOrder', 'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BS_BAOrder_Request' AND object_id = OBJECT_ID('dbo.BS_BalanceAdjustOrder'))
+    CREATE UNIQUE INDEX IX_BS_BAOrder_Request ON dbo.BS_BalanceAdjustOrder (Request_No) WHERE Request_No IS NOT NULL;
+GO
+IF OBJECT_ID('dbo.BS_BalanceArrears', 'U') IS NULL
+    CREATE TABLE dbo.BS_BalanceArrears (
+        ID_KEY          BIGINT IDENTITY(1,1) NOT NULL,
+        Person_ID       INT           NOT NULL,
+        Card_No         VARCHAR(12)   NULL,
+        Arrears_Fund    MONEY         NOT NULL,
+        Settled_Fund    MONEY         NOT NULL CONSTRAINT DF_BS_Arrears_Settled DEFAULT (0),
+        Balance_Fund    MONEY         NOT NULL,
+        Status          TINYINT       NOT NULL CONSTRAINT DF_BS_Arrears_Status DEFAULT (0), -- 0未结清 1已结清
+        Source_Balance  MONEY         NULL,
+        Written_Balance MONEY         NULL,
+        Adjust_Log_ID   BIGINT        NULL,
+        Reason          VARCHAR(20)   NULL,
+        Remark          VARCHAR(200)  NULL,
+        Op_User         VARCHAR(20)   NOT NULL,
+        Op_Time         DATETIME      NOT NULL CONSTRAINT DF_BS_Arrears_OpTime DEFAULT (GETDATE()),
+        Client_IP       VARCHAR(50)   NULL,
+        Settle_Time     DATETIME      NULL,
+        CONSTRAINT PK_BS_BalanceArrears PRIMARY KEY CLUSTERED (ID_KEY ASC)
+    );
+GO
+IF OBJECT_ID('dbo.BS_BalanceArrears', 'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BS_Arrears_Person' AND object_id = OBJECT_ID('dbo.BS_BalanceArrears'))
+    CREATE INDEX IX_BS_Arrears_Person ON dbo.BS_BalanceArrears (Person_ID ASC, Status ASC);
+GO
+/* 24.1 菜单 */
+IF NOT EXISTS (SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID = 910307)
+    INSERT INTO dbo.ST_MenuInfo (Menu_ID, System_No, Menu_No, Menu_Name, Para_ID, Call_Mode, Form_Name, Menu_Index)
+    VALUES (910307, 'BS', 'BS_CARD_BALADJ', N'余额校准', 9001, 1, '/card/balance-adjust', 7);
+GO
+/* 24.2 权限位与权限码 */
+DECLARE @AdjRights TABLE (Right_ID CHAR(1), Right_Name NVARCHAR(20), Code VARCHAR(64), Sort TINYINT);
+INSERT INTO @AdjRights (Right_ID, Right_Name, Code, Sort) VALUES
+    ('0', N'查看', 'card:adjust:view', 1),
+    ('1', N'校准', 'card:adjust:create', 2),
+    ('2', N'复核', 'card:adjust:approve', 3);
+DECLARE @AdjRightId CHAR(1), @AdjRightName NVARCHAR(20), @AdjCode VARCHAR(64);
+DECLARE adj_right_cursor CURSOR LOCAL FAST_FORWARD FOR SELECT Right_ID, Right_Name, Code FROM @AdjRights ORDER BY Sort;
+OPEN adj_right_cursor;
+FETCH NEXT FROM adj_right_cursor INTO @AdjRightId, @AdjRightName, @AdjCode;
+WHILE @@FETCH_STATUS = 0
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM dbo.ST_RightValue WHERE Right_ID = @AdjRightId AND Form_Name = 'BS_CARD_BALADJ')
+        INSERT INTO dbo.ST_RightValue (Right_ID, Form_Name, Right_Name) VALUES (@AdjRightId, 'BS_CARD_BALADJ', @AdjRightName);
+    IF NOT EXISTS (SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID = 910307 AND Right_ID = @AdjRightId)
+        INSERT INTO dbo.BS_RightCodeMap (Menu_ID, Right_ID, Permission_Code, Api_Route, Remark)
+        VALUES (910307, @AdjRightId, @AdjCode, NULL, N'BS余额校准权限码');
+    FETCH NEXT FROM adj_right_cursor INTO @AdjRightId, @AdjRightName, @AdjCode;
+END
+CLOSE adj_right_cursor;
+DEALLOCATE adj_right_cursor;
+GO
+IF NOT EXISTS (SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID = 910307)
+    INSERT INTO dbo.ST_RightInfo (Menu_ID, Form_Name, Right_Values, Remark)
+    VALUES (910307, 'BS_CARD_BALADJ', '012', N'BS余额校准权限位');
+GO
+/* 24.3 管理员授权 */
+INSERT INTO dbo.ST_RoleRight (Role_No, Menu_ID, Right_Values)
+SELECT 'Administrators', 910307, '012'
+ WHERE NOT EXISTS (SELECT 1 FROM dbo.ST_RoleRight WHERE Role_No = 'Administrators' AND Menu_ID = 910307);
+GO
+
+/*==============================================================================
+ 25. 消费管理 - 明细报表与汇总报表（只读报表；导出复用 BS_ReportJob）
+   需求文档：
+     人脸通BS系统-消费管理-明细报表详细设计文档.docx（5 页：900231–900235）
+     人脸通BS系统-消费管理-汇总报表详细设计文档.docx（6 页：900241–900246）
+   本节目录：
+     25.1 查询索引（2 条）
+     25.2 菜单（分组 9005 / 9006 + 11 个叶子）
+     25.3 权限位与权限码（15 个权限码 / 33 条映射）
+     25.4 权限位重建与管理员授权
+     25.5 自愈：超时未收尾的导出任务
+     25.6 校验（只读）
+     25.7 回退（危险）
+   约束：不新建业务表、不改任何 CS 表结构、不删任何对象。汇总页不落派生视图，
+         后端用 OBJECT_ID('dbo.XF_ConsumeHistory','U') 判断后自行 UNION ALL，
+         缺历史表的现场自动退化为只统计 XF_Consume。
+   字典：需求文档 9.4 / 10.4 的字典键（consume.dataType 等）仓库未建 BS_Dict 表，
+         按文档回退约定由前端常量文件（src/pages/consume/shared.tsx）维护。
+==============================================================================*/
+
+/*---------- 25.1 查询索引（明细报表文档 9.2） ----------*/
+/* 与 23.6 同理，一律普通索引：CS 遗留过程以 QUOTED_IDENTIFIER=OFF 写 XF_Consume，筛选索引会报 1934。 */
+IF OBJECT_ID(N'dbo.XF_Consume', N'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_XF_Consume_Repast_Time' AND object_id = OBJECT_ID('dbo.XF_Consume'))
+    CREATE INDEX IX_XF_Consume_Repast_Time ON dbo.XF_Consume (Repast_No, Consume_Time)
+        INCLUDE (Person_ID, MOC_No, Consume_Fund, Data_Type);
+GO
+IF OBJECT_ID(N'dbo.XF_PayRecord', N'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_XF_PayRecord_Time_State' AND object_id = OBJECT_ID('dbo.XF_PayRecord'))
+    CREATE INDEX IX_XF_PayRecord_Time_State ON dbo.XF_PayRecord (Consume_Time, Pay_state)
+        INCLUDE (Person_id, Consume_Fund, Moc_No, OrderID);
+GO
+
+/*---------- 25.2 菜单：9005 明细报表 / 9006 汇总报表 + 11 个叶子 ----------*/
+IF NOT EXISTS (SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID = 9005)
+    INSERT INTO dbo.ST_MenuInfo
+        (Menu_ID, System_No, Menu_No, Menu_Name, Menu_Hint, Para_ID, Call_Mode, Form_Name,
+         ShortKey, Menu_Index, Image_Index, Separator, InToolBar, Remark)
+    VALUES (9005, 'BS', 'BS_XF_03', N'明细报表', N'明细报表', 9002, 1, NULL, NULL, 3, -1, 0, 0, NULL);
+GO
+IF NOT EXISTS (SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID = 9006)
+    INSERT INTO dbo.ST_MenuInfo
+        (Menu_ID, System_No, Menu_No, Menu_Name, Menu_Hint, Para_ID, Call_Mode, Form_Name,
+         ShortKey, Menu_Index, Image_Index, Separator, InToolBar, Remark)
+    VALUES (9006, 'BS', 'BS_XF_04', N'汇总报表', N'汇总报表', 9002, 1, NULL, NULL, 4, -1, 0, 0, NULL);
+GO
+/* Form_Name 存前端路由（与 23.8 约定一致）；Menu_No 取文档 9.3 / 10.3 的 BS_XF_0231.. / BS_XF_0241.. */
+DECLARE @RptPages TABLE (
+    Menu_ID INT NOT NULL,
+    Menu_No VARCHAR(20) NOT NULL,
+    Menu_Name NVARCHAR(20) NOT NULL,
+    Form_Name VARCHAR(50) NOT NULL,
+    Para_ID INT NOT NULL,
+    Menu_Index TINYINT NOT NULL
+);
+INSERT INTO @RptPages (Menu_ID, Menu_No, Menu_Name, Form_Name, Para_ID, Menu_Index) VALUES
+    (900231, 'BS_XF_0231', N'正常消费明细表',       '/consume/report/normal',      9005, 1),
+    (900232, 'BS_XF_0232', N'纠错与补消费明细表',   '/consume/report/correction',  9005, 2),
+    (900233, 'BS_XF_0233', N'异常消费记录明细表',   '/consume/report/abnormal',    9005, 3),
+    (900234, 'BS_XF_0234', N'时长消费明细表',       '/consume/report/time',        9005, 4),
+    (900235, 'BS_XF_0235', N'二维码支付日志',       '/consume/report/qrcode-log',  9005, 5),
+    (900241, 'BS_XF_0241', N'部门餐别汇总表',       '/consume/summary/dept',       9006, 1),
+    (900242, 'BS_XF_0242', N'人员餐别汇总表',       '/consume/summary/person',     9006, 2),
+    (900243, 'BS_XF_0243', N'餐别日报表',           '/consume/summary/repast',     9006, 3),
+    (900244, 'BS_XF_0244', N'机台餐别汇总表',       '/consume/summary/moc',        9006, 4),
+    (900245, 'BS_XF_0245', N'品种消费汇总表',       '/consume/summary/ware',       9006, 5),
+    (900246, 'BS_XF_0246', N'二维码消费汇总',       '/consume/summary/qrcode',     9006, 6);
+INSERT INTO dbo.ST_MenuInfo (Menu_ID, System_No, Menu_No, Menu_Name, Menu_Hint, Para_ID, Call_Mode, Form_Name,
+                             ShortKey, Menu_Index, Image_Index, Separator, InToolBar, Remark)
+SELECT p.Menu_ID, 'BS', p.Menu_No, p.Menu_Name, p.Menu_Name, p.Para_ID, 1, p.Form_Name, NULL, p.Menu_Index, -1, 0, 0, NULL
+  FROM @RptPages p
+ WHERE NOT EXISTS (SELECT 1 FROM dbo.ST_MenuInfo m WHERE m.Menu_ID = p.Menu_ID);
+GO
+
+/*---------- 25.3 权限位与权限码 ----------*/
+/* 每个页面 3 位：0 查看（页内权限码）、1 导出（五页/六页共用码）、2 下钻/钻取（共用码）。
+   明细 5 页共用 consume:report:export / consume:report:drive；汇总 6 页共用 consume:summary:export / consume:summary:drill。
+   与后端 [RequirePermission] / [BsRequire] 上的权限码逐一对应：
+     明细：normal / correction / abnormal / time / qrcodeLog + export + drive
+     汇总：dept / person / repast / moc / ware / qrcode + export + drill
+   共 15 个权限码、33 条映射（5×3 + 6×3）。 */
+DECLARE @RptRights TABLE (
+    Menu_ID INT NOT NULL,
+    Right_ID CHAR(1) NOT NULL,
+    Right_Name NVARCHAR(20) NOT NULL,
+    Permission_Code VARCHAR(64) NOT NULL
+);
+INSERT INTO @RptRights (Menu_ID, Right_ID, Right_Name, Permission_Code) VALUES
+    (900231, '0', N'查看', 'consume:report:normal'),
+    (900231, '1', N'导出', 'consume:report:export'),
+    (900231, '2', N'下钻', 'consume:report:drive'),
+    (900232, '0', N'查看', 'consume:report:correction'),
+    (900232, '1', N'导出', 'consume:report:export'),
+    (900232, '2', N'下钻', 'consume:report:drive'),
+    (900233, '0', N'查看', 'consume:report:abnormal'),
+    (900233, '1', N'导出', 'consume:report:export'),
+    (900233, '2', N'下钻', 'consume:report:drive'),
+    (900234, '0', N'查看', 'consume:report:time'),
+    (900234, '1', N'导出', 'consume:report:export'),
+    (900234, '2', N'下钻', 'consume:report:drive'),
+    (900235, '0', N'查看', 'consume:report:qrcodeLog'),
+    (900235, '1', N'导出', 'consume:report:export'),
+    (900235, '2', N'下钻', 'consume:report:drive'),
+    (900241, '0', N'查看', 'consume:summary:dept'),
+    (900241, '1', N'导出', 'consume:summary:export'),
+    (900241, '2', N'钻取', 'consume:summary:drill'),
+    (900242, '0', N'查看', 'consume:summary:person'),
+    (900242, '1', N'导出', 'consume:summary:export'),
+    (900242, '2', N'钻取', 'consume:summary:drill'),
+    (900243, '0', N'查看', 'consume:summary:repast'),
+    (900243, '1', N'导出', 'consume:summary:export'),
+    (900243, '2', N'钻取', 'consume:summary:drill'),
+    (900244, '0', N'查看', 'consume:summary:moc'),
+    (900244, '1', N'导出', 'consume:summary:export'),
+    (900244, '2', N'钻取', 'consume:summary:drill'),
+    (900245, '0', N'查看', 'consume:summary:ware'),
+    (900245, '1', N'导出', 'consume:summary:export'),
+    (900245, '2', N'钻取', 'consume:summary:drill'),
+    (900246, '0', N'查看', 'consume:summary:qrcode'),
+    (900246, '1', N'导出', 'consume:summary:export'),
+    (900246, '2', N'钻取', 'consume:summary:drill');
+
+DECLARE @MenuId INT, @RightId CHAR(1), @RightName NVARCHAR(20), @Code VARCHAR(64), @MenuNo VARCHAR(20);
+DECLARE rpt_right_cursor CURSOR LOCAL FAST_FORWARD FOR
+    SELECT Menu_ID, Right_ID, Right_Name, Permission_Code FROM @RptRights ORDER BY Menu_ID, Right_ID;
+OPEN rpt_right_cursor;
+FETCH NEXT FROM rpt_right_cursor INTO @MenuId, @RightId, @RightName, @Code;
+WHILE @@FETCH_STATUS = 0
+BEGIN
+    SELECT @MenuNo = Menu_No FROM dbo.ST_MenuInfo WHERE Menu_ID = @MenuId;
+    IF @MenuNo IS NOT NULL
+    BEGIN
+        IF NOT EXISTS (SELECT 1 FROM dbo.ST_RightValue WHERE Right_ID = @RightId AND Form_Name = @MenuNo)
+            INSERT INTO dbo.ST_RightValue (Right_ID, Form_Name, Right_Name) VALUES (@RightId, @MenuNo, @RightName);
+        IF NOT EXISTS (SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID = @MenuId AND Right_ID = @RightId)
+            INSERT INTO dbo.BS_RightCodeMap (Menu_ID, Right_ID, Permission_Code, Api_Route, Remark)
+            VALUES (@MenuId, @RightId, @Code, NULL, N'BS消费管理报表权限码');
+    END
+    FETCH NEXT FROM rpt_right_cursor INTO @MenuId, @RightId, @RightName, @Code;
+END
+CLOSE rpt_right_cursor;
+DEALLOCATE rpt_right_cursor;
+GO
+
+/*---------- 25.4 权限位重建与管理员授权 ----------*/
+/* 与 21.14 / 23.9 同一写法：Right_Values 由映射表推导，避免手写漏位 */
+UPDATE ri
+   SET ri.Right_Values = x.Rights
+  FROM dbo.ST_RightInfo ri
+  JOIN (SELECT m.Menu_ID,
+               STUFF((SELECT '' + mm.Right_ID FROM dbo.BS_RightCodeMap mm
+                       WHERE mm.Menu_ID = m.Menu_ID ORDER BY mm.Right_ID FOR XML PATH('')), 1, 0, '') AS Rights
+          FROM dbo.BS_RightCodeMap m
+         WHERE (m.Menu_ID BETWEEN 900231 AND 900235 OR m.Menu_ID BETWEEN 900241 AND 900246)
+         GROUP BY m.Menu_ID) x ON x.Menu_ID = ri.Menu_ID;
+
+INSERT INTO dbo.ST_RightInfo (Menu_ID, Form_Name, Right_Values, Remark)
+SELECT x.Menu_ID, m.Menu_No, x.Rights, N'BS消费管理报表权限位'
+  FROM (SELECT m.Menu_ID,
+               STUFF((SELECT '' + mm.Right_ID FROM dbo.BS_RightCodeMap mm
+                       WHERE mm.Menu_ID = m.Menu_ID ORDER BY mm.Right_ID FOR XML PATH('')), 1, 0, '') AS Rights
+          FROM dbo.BS_RightCodeMap m
+         WHERE (m.Menu_ID BETWEEN 900231 AND 900235 OR m.Menu_ID BETWEEN 900241 AND 900246)
+         GROUP BY m.Menu_ID) x
+  JOIN dbo.ST_MenuInfo m ON m.Menu_ID = x.Menu_ID
+ WHERE NOT EXISTS (SELECT 1 FROM dbo.ST_RightInfo ri WHERE ri.Menu_ID = x.Menu_ID);
+
+UPDATE rr
+   SET rr.Right_Values = ri.Right_Values
+  FROM dbo.ST_RoleRight rr
+  JOIN dbo.ST_RightInfo ri ON ri.Menu_ID = rr.Menu_ID
+ WHERE rr.Role_No = 'Administrators'
+   AND (ri.Menu_ID BETWEEN 900231 AND 900235 OR ri.Menu_ID BETWEEN 900241 AND 900246)
+   AND ISNULL(rr.Right_Values, '') <> ri.Right_Values;
+
+INSERT INTO dbo.ST_RoleRight (Role_No, Menu_ID, Right_Values)
+SELECT 'Administrators', ri.Menu_ID, ri.Right_Values
+  FROM dbo.ST_RightInfo ri
+ WHERE (ri.Menu_ID BETWEEN 900231 AND 900235 OR ri.Menu_ID BETWEEN 900241 AND 900246)
+   AND NOT EXISTS (SELECT 1 FROM dbo.ST_RoleRight rr WHERE rr.Role_No = 'Administrators' AND rr.Menu_ID = ri.Menu_ID);
+GO
+
+/*---------- 25.5 自愈：超时未收尾的导出任务 ----------*/
+/* 导出任务在进程内排队列，服务重启会丢失未完成任务；把创建超过 2 小时仍停在 0/1 的任务收尾为失败，
+   避免任务查询页一直转圈。成功任务的过期文件由下载接口按 Expire_Time 拒绝访问，Wb 不在此删除磁盘文件。 */
+IF OBJECT_ID(N'dbo.BS_ReportJob', N'U') IS NOT NULL
+BEGIN
+    UPDATE dbo.BS_ReportJob
+       SET Status = 3,
+           Error_Msg = ISNULL(Error_Msg, N'服务重启时任务未完成，请重新导出'),
+           Finish_Time = ISNULL(Finish_Time, GETDATE())
+     WHERE Status IN (0, 1)
+       AND Create_Time < DATEADD(HOUR, -2, GETDATE());
+END
+GO
+
+/*---------- 25.6 校验（只读，执行后人工核对） ----------*/
+-- 25.6.1 菜单与分组：期望 2 个分组 + 11 个叶子，全部 System_No='BS'
+-- SELECT COUNT(1) AS Groups FROM dbo.ST_MenuInfo WHERE Menu_ID IN (9005, 9006) AND System_No = 'BS';
+-- SELECT COUNT(1) AS Pages FROM dbo.ST_MenuInfo WHERE (Menu_ID BETWEEN 900231 AND 900235 OR Menu_ID BETWEEN 900241 AND 900246) AND System_No = 'BS';
+
+-- 25.6.2 页面路由与菜单名（应看到 11 行，Form_Name 均为 /consume/report/* 或 /consume/summary/*）
+-- SELECT Menu_ID, Menu_No, Menu_Name, Form_Name, Para_ID, Menu_Index
+--   FROM dbo.ST_MenuInfo
+--  WHERE Menu_ID BETWEEN 900231 AND 900235 OR Menu_ID BETWEEN 900241 AND 900246
+--  ORDER BY Menu_ID;
+
+-- 25.6.3 权限码：期望 33 条映射、15 个去重权限码
+-- SELECT COUNT(1) AS Mappings, COUNT(DISTINCT Permission_Code) AS Codes
+--   FROM dbo.BS_RightCodeMap
+--  WHERE Menu_ID BETWEEN 900231 AND 900235 OR Menu_ID BETWEEN 900241 AND 900246;
+
+-- 25.6.4 权限位应与映射表一致（结果集为空才正确）
+-- SELECT m.Menu_ID, m.Rights AS FromMap, ri.Right_Values AS InRightInfo
+--   FROM (SELECT Menu_ID,
+--                STUFF((SELECT '' + Right_ID FROM dbo.BS_RightCodeMap mm
+--                        WHERE mm.Menu_ID = x.Menu_ID ORDER BY Right_ID FOR XML PATH('')), 1, 0, '') AS Rights
+--           FROM dbo.BS_RightCodeMap x
+--          WHERE x.Menu_ID BETWEEN 900231 AND 900235 OR x.Menu_ID BETWEEN 900241 AND 900246
+--          GROUP BY Menu_ID) m
+--   LEFT JOIN dbo.ST_RightInfo ri ON ri.Menu_ID = m.Menu_ID
+--  WHERE ISNULL(ri.Right_Values, '') <> m.Rights;
+
+-- 25.6.5 管理员授权：期望 11 行、Right_Values 均为 '012'
+-- SELECT COUNT(1) AS AdminRows FROM dbo.ST_RoleRight
+--  WHERE Role_No = 'Administrators'
+--    AND (Menu_ID BETWEEN 900231 AND 900235 OR Menu_ID BETWEEN 900241 AND 900246);
+
+-- 25.6.6 权限名称：期望 33 行，按 (Right_ID, Form_Name) 能取到“查看/导出/下钻/钻取”
+-- SELECT r.Form_Name, r.Right_ID, r.Right_Name
+--   FROM dbo.ST_RightValue r
+--  WHERE r.Form_Name LIKE 'BS_XF_023%' OR r.Form_Name LIKE 'BS_XF_024%'
+--  ORDER BY r.Form_Name, r.Right_ID;
+
+-- 25.6.7 索引：期望 2 条都是普通索引（filter_definition IS NULL）
+-- SELECT name, filter_definition FROM sys.indexes
+--  WHERE name IN ('IX_XF_Consume_Repast_Time', 'IX_XF_PayRecord_Time_State');
+
+-- 25.6.8 导出任务表就绪（复用卡务中心，不新建）：期望 1
+-- SELECT COUNT(1) AS JobTableReady FROM sys.tables WHERE name = 'BS_ReportJob';
+
+/*---------- 25.7 回退（危险，需先备份并先下线 11 个页面） ----------*/
+/*
+-- 1) 菜单与权限（只删本节新增项）
+-- DELETE FROM dbo.ST_RoleRight WHERE Menu_ID BETWEEN 900231 AND 900235 AND Role_No = 'Administrators';
+-- DELETE FROM dbo.ST_RoleRight WHERE Menu_ID BETWEEN 900241 AND 900246 AND Role_No = 'Administrators';
+-- DELETE FROM dbo.ST_RightInfo  WHERE Menu_ID BETWEEN 900231 AND 900235;
+-- DELETE FROM dbo.ST_RightInfo  WHERE Menu_ID BETWEEN 900241 AND 900246;
+-- DELETE FROM dbo.BS_RightCodeMap WHERE Menu_ID BETWEEN 900231 AND 900235;
+-- DELETE FROM dbo.BS_RightCodeMap WHERE Menu_ID BETWEEN 900241 AND 900246;
+-- DELETE FROM dbo.ST_RightValue WHERE Form_Name IN ('BS_XF_0231','BS_XF_0232','BS_XF_0233','BS_XF_0234','BS_XF_0235',
+--                                                    'BS_XF_0241','BS_XF_0242','BS_XF_0243','BS_XF_0244','BS_XF_0245','BS_XF_0246');
+-- DELETE FROM dbo.ST_MenuInfo   WHERE (Menu_ID BETWEEN 900231 AND 900235 OR Menu_ID BETWEEN 900241 AND 900246) AND System_No = 'BS';
+-- DELETE FROM dbo.ST_MenuInfo   WHERE Menu_ID IN (9005, 9006) AND System_No = 'BS';
+
+-- 2) 索引（纯查询索引，删除不影响业务与 CS）
+-- IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_XF_Consume_Repast_Time' AND object_id = OBJECT_ID('dbo.XF_Consume'))
+--     DROP INDEX IX_XF_Consume_Repast_Time ON dbo.XF_Consume;
+-- IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_XF_PayRecord_Time_State' AND object_id = OBJECT_ID('dbo.XF_PayRecord'))
+--     DROP INDEX IX_XF_PayRecord_Time_State ON dbo.XF_PayRecord;
+
+-- 3) 导出临时文件（手工清理，路径 <站点>/App_Data/report_export/）
+--    只删已过期任务（Expire_Time < GETDATE()）对应的文件，未过期文件先让用户下载完再删。
+
+回退检查清单：
+  a) ST_MenuInfo 中 900231–900235、900241–900246 与 9005/9006 均已不存在；
+  b) BS_RightCodeMap 中 Menu_ID 落在上述 11 个菜单的映射为 0 条；
+  c) 其他域权限码条数不变（consume:record:% / consume:correction:% / … 等业务处理码未被波及）；
+  d) 两条报表索引已不存在，XF_Consume / XF_PayRecord 仍可正常写入（CS 端消费、支付链路不受影响）；
+  e) 三个前端已同步回退（否则页面会因缺接口 404，菜单也不可见）；
+  f) BS_ReportJob 与卡务中心共用，不得随本节回退删除。
 */

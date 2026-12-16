@@ -273,7 +273,7 @@ SELECT ID_KEY AS idKey, OrderID AS orderId, Pay_State_Snapshot AS payStateSnapsh
         [HttpPost]
         [Route("{idKey:int}/notes")]
         [BsRequire("card:payOrder:note")]
-        public IHttpActionResult AddNote(int idKey, [FromBody] PayOrderNoteRequest request, string source)
+        public IHttpActionResult AddNote(int idKey, [FromBody] PayOrderNoteRequest request, string source = null)
         {
             if (request == null) return BsApi.BadRequest("请求内容不能为空");
             var type = (request.NoteType ?? string.Empty).Trim().ToUpperInvariant();

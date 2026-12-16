@@ -1354,9 +1354,9 @@ namespace PsnMgr.Controllers.Api
                 db.XF_Consume.Add(new XF_Consume
                 {
                     Person_ID = Pid, System_No = req.areaNo ?? "", Consume_Mode = 20, Consume_Time = now,
-                    Consume_Fund = total, Before_Fund = before, Repast_No = req.repastNo, MOC_No = "WXH5",
+                    Consume_Fund = total, Before_Fund = total, Repast_No = req.repastNo, MOC_No = "WXH5",
                     COM_No = orderNo,     // COM_No 为订单号
-                    Card_Balance = card.Card_Balance, Data_Type = 0, Remark = "微信订餐扣款", OrderID = orderNo
+                    Card_Balance = card.Card_Balance, DB_Balance = card.Card_Balance, Data_Type = 0, Remark = "微信订餐扣款", OrderID = orderNo
                 });
             }
             else
@@ -1675,8 +1675,8 @@ namespace PsnMgr.Controllers.Api
                 db.XF_Consume.Add(new XF_Consume
                 {
                     Person_ID = Pid, System_No = "", Consume_Mode = 21, Consume_Time = DateTime.Now,
-                    Consume_Fund = -o.Order_Fund.Value, Before_Fund = before, Repast_No = o.Repast_No,
-                    MOC_No = "WXH5", Card_Balance = card.Card_Balance, Data_Type = 1,
+                    Consume_Fund = -o.Order_Fund.Value, Before_Fund = -o.Order_Fund.Value, Repast_No = o.Repast_No,
+                    MOC_No = "WXH5", Card_Balance = card.Card_Balance, DB_Balance = card.Card_Balance, Data_Type = 1,
                     Remark = "微信取消订餐退款", OrderID = o.Order_No
                 });
             }

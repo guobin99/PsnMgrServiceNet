@@ -293,7 +293,7 @@ namespace PsnMgr.Controllers.Consume
         [HttpPatch]
         [Route("{wareId}/status")]
         [BsRequire("consume:menu:update", "consume:ware:update")]
-        public IHttpActionResult SetStatus(int wareId, string systemNo, ConsumeStatusRequest request)
+        public IHttpActionResult SetStatus(int wareId, string systemNo = null, ConsumeStatusRequest request = null)
         {
             if (request == null) return BsApi.BadRequest("请求内容不能为空");
             var system = NormSystem(systemNo);
@@ -326,7 +326,7 @@ namespace PsnMgr.Controllers.Consume
         [HttpDelete]
         [Route("{wareId}")]
         [BsRequire("consume:menu:delete", "consume:ware:delete")]
-        public IHttpActionResult Delete(int wareId, string systemNo, bool confirmDish = false)
+        public IHttpActionResult Delete(int wareId, string systemNo = null, bool confirmDish = false)
         {
             var system = NormSystem(systemNo);
             if (!Check(system, "delete", out var denied)) return denied;

@@ -1320,7 +1320,9 @@ SELECT d.Dept_No AS deptNo, d.Dept_Name AS deptName, A.Type_No AS typeNo,
             {
                 Code = "CONSUME", Label = "消费", Direction = "CONSUME",
                 LiveTable = "dbo.XF_Consume", HistoryTable = "dbo.XF_ConsumeHistory",
-                DateColumn = "Consume_Time", AmountExpr = "f.Consume_Fund", BalanceExpr = "f.Before_Fund",
+                // Before_Fund 现为“折扣前消费金额”，不再表示余额；消费前的库余额由“消费后库余额 + 本笔金额”反弹得到
+                DateColumn = "Consume_Time", AmountExpr = "f.Consume_Fund",
+                BalanceExpr = "ISNULL(f.DB_Balance, f.Card_Balance) + f.Consume_Fund",
                 // XF_Consume 无卡号列（只有 MOC_No 设备号），卡号回退到人员当前卡号
                 UserExpr = "f.MOC_No", RemarkExpr = "f.Remark",
             },

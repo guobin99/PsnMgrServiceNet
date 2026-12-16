@@ -45,10 +45,21 @@ namespace PsnMgr.Bs
             return "未知机型(" + useType.ToString(CultureInfo.InvariantCulture) + ")";
         }
 
-        /// <summary>0 记次、1 记份、2 键值、3 金额。人脸/掌静脉/手持不支持记次（文档 V1106）。</summary>
+        /// <summary>MODE_SF 默认全集（参数缺失时兜底）：0 记次、1 计份、2 键值、3 金额、4 菜谱、5 时长、6 自定义单价、255 餐别模式。</summary>
+        public static readonly int[] AllModes = { 0, 1, 2, 3, 4, 5, 6, 255 };
+
+        /// <summary>
+        /// 机型可用消费模式：严格对齐 CS uMocSetSF.pas 的 fnCheckBeforePost 分支（原来错误地写成
+        /// useType==1 ? [0,1,2,3] : [1,3]，与 CS 的分组校验完全不符）。
+        /// 机型 4/10 → 0计次、1计份、3金额、6自定义单价；机型 5/7 → 0计次、3金额、4菜谱、6自定义单价；
+        /// 机型 6/9 → 禁止 5时长，其余放开；机型 1/2/3/8 及项目扩展 11 不限制（CS 对这些机型没有拦截分支）。
+        /// </summary>
         public static int[] AllowedModes(int useType)
         {
-            return useType == 1 ? new[] { 0, 1, 2, 3 } : new[] { 1, 3 };
+            if (useType == 4 || useType == 10) return new[] { 0, 1, 3, 6 };
+            if (useType == 5 || useType == 7) return new[] { 0, 3, 4, 6 };
+            if (useType == 6 || useType == 9) return AllModes.Where(m => m != 5).ToArray();
+            return AllModes;
         }
 
         public static bool IsValidMode(int useType, int mode)
@@ -89,6 +100,129 @@ namespace PsnMgr.Bs
                 group = item.group,
                 modes = AllowedModes(item.useType),
             }).ToArray();
+        }
+    }
+
+    /// <summary>
+    /// 消费模式目录：值与显示名取自系统参数 ST_SysParam.MODE_SF（CS uPublic.pdGetConsumeModeList 同口径）。
+    /// Param_Value 提供值集、Param_Name 提供按位置一一对应的显示名；最后一项“餐别模式”无 “N:” 前缀，对应值 255。
+    /// 读不到参数时回退到文档默认值，保证界面永不空。
+    /// </summary>
+    public static class BsConsumeModeCatalog
+    {
+        public sealed class ModeRow
+        {
+            public int value { get; set; }
+            public string label { get; set; }
+            public string hint { get; set; }
+        }
+
+        private static readonly Dictionary<int, string> DefaultHints = new Dictionary<int, string>
+        {
+            { 0, "按次数扣款，单价取餐别价格" },
+            { 1, "按份数扣款，单价取餐别价格" },
+            { 2, "按键位取金额，需配置键值组" },
+            { 3, "按输入金额扣款" },
+            { 4, "按餐别菜谱消费" },
+            { 5, "按消费时长扣款" },
+            { 6, "按自定义单价扣款" },
+            { 255, "按餐别自身配置的模式消费" },
+        };
+
+        private sealed class SysParamRow
+        {
+            public string paramValue { get; set; }
+            public string paramName { get; set; }
+        }
+
+        /// <summary>读取 MODE_SF；值集与标签按分号拆分后按下标配对。</summary>
+        public static List<ModeRow> Load(SqlSession db)
+        {
+            var row = db.QuerySingle<SysParamRow>(
+                "SELECT Param_Value AS paramValue, Param_Name AS paramName FROM dbo.ST_SysParam WHERE Param_Code = 'MODE_SF'");
+            if (row == null || string.IsNullOrWhiteSpace(row.paramValue)) return Defaults();
+            var values = row.paramValue.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(v => v.Trim()).ToArray();
+            var names = (row.paramName ?? string.Empty).Split(new[] { ';' });
+            var result = new List<ModeRow>();
+            for (int i = 0; i < values.Length; i++)
+            {
+                int code;
+                if (!int.TryParse(values[i], out code)) continue;
+                var label = i < names.Length && names[i].Trim().Length > 0
+                    ? names[i].Trim() : "模式" + code.ToString(CultureInfo.InvariantCulture);
+                var colon = label.IndexOf(':');
+                if (colon >= 0) label = label.Substring(colon + 1).Trim();
+                string hint;
+                result.Add(new ModeRow
+                {
+                    value = code,
+                    label = label,
+                    hint = DefaultHints.TryGetValue(code, out hint) ? hint : string.Empty,
+                });
+            }
+            return result.Count > 0 ? result : Defaults();
+        }
+
+        /// <summary>模式值集（仅 value），用于下拉选项与合法性校验。</summary>
+        public static int[] Values(SqlSession db)
+        {
+            return Load(db).Select(item => item.value).ToArray();
+        }
+
+        /// <summary>机型可用模式：CS 规则与 MODE_SF 值集的交集，校验与下拉共用同一口径。</summary>
+        public static int[] AllowedModes(SqlSession db, int useType)
+        {
+            var sf = Values(db);
+            return ConsumeMoc.AllowedModes(useType).Where(sf.Contains).ToArray();
+        }
+
+        /// <summary>下拉选项：value + label，按 MODE_SF 中定义顺序。</summary>
+        public static object[] Options(SqlSession db)
+        {
+            return Load(db).Select(item => (object)new { value = item.value, label = item.label }).ToArray();
+        }
+
+        /// <summary>机型能力：modes 为 CS 规则与 MODE_SF 值集的交集。</summary>
+        public static object[] Capabilities(SqlSession db)
+        {
+            var sf = Values(db);
+            return ConsumeMoc.UseTypes.Select(item => (object)new
+            {
+                value = item.useType,
+                label = item.label,
+                group = item.group,
+                modes = ConsumeMoc.AllowedModes(item.useType).Where(sf.Contains).ToArray(),
+            }).ToArray();
+        }
+
+        /// <summary>展示文案：优先取 MODE_SF 标签，缺失时回退默认值。</summary>
+        public static string Text(SqlSession db, int mode)
+        {
+            var item = Load(db).FirstOrDefault(m => m.value == mode);
+            if (item != null) return item.label;
+            return "模式" + mode.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private static List<ModeRow> Defaults()
+        {
+            var labels = new Dictionary<int, string>
+            {
+                { 0, "记次" }, { 1, "记份" }, { 2, "键值" }, { 3, "金额" },
+                { 4, "菜谱" }, { 5, "时长" }, { 6, "自定义单价" }, { 255, "餐别模式" },
+            };
+            var result = new List<ModeRow>();
+            foreach (var code in ConsumeMoc.AllModes)
+            {
+                string label, hint;
+                result.Add(new ModeRow
+                {
+                    value = code,
+                    label = labels.TryGetValue(code, out label) ? label : "模式" + code.ToString(CultureInfo.InvariantCulture),
+                    hint = DefaultHints.TryGetValue(code, out hint) ? hint : string.Empty,
+                });
+            }
+            return result;
         }
     }
 

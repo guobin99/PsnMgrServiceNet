@@ -95,7 +95,7 @@ namespace PsnMgr.Controllers.Consume
 
                 var settleDate = ConsumeBiz.SettleDate(db);
                 var canCorrect = row.dataType != 3 && row.bizType != 4 && !ConsumeBiz.IsSettled(settleDate, row.consumeTime);
-                var reason = row.dataType == 3 ? "该笔已是纠错冲销记录"
+                var reason = row.dataType == 3 ? "该笔已是软件纠错记录"
                     : row.bizType == 4 ? "该笔已冲正"
                     : ConsumeBiz.IsSettled(settleDate, row.consumeTime) ? "该笔已结算，请走冲正" : null;
 
@@ -182,16 +182,18 @@ namespace PsnMgr.Controllers.Consume
                     return BsApi.BadRequest($"结果 {total} 行，超过单次导出上限 {MaxExportRows} 行，请缩小时间范围");
 
                 var rows = db.Query<ConsumeFlowRow>(ConsumeFlow.SelectSql + where + order, parameters.ToArray());
+                var modeLabels = BsConsumeModeCatalog.Load(db).ToDictionary(item => item.value, item => item.label);
 
                 var csv = new StringBuilder();
                 csv.AppendLine("流水号,人员编号,姓名,部门,消费时间,消费模式,金额,份数,时长,用量,餐别,商品,机号,终端流水号,卡余额,库余额,小账户,类型,业务来源,上传时间,操作人");
                 foreach (var row in rows)
                 {
+                    var modeText = modeLabels.ContainsKey(row.consumeMode) ? modeLabels[row.consumeMode] : ConsumeModeText(row.consumeMode);
                     csv.AppendLine(string.Join(",",
                         row.idKey.ToString(CultureInfo.InvariantCulture),
                         Csv(row.personNo), Csv(row.personName), Csv(row.deptName),
                         row.consumeTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
-                        ConsumeModeText(row.consumeMode),
+                        modeText,
                         row.consumeFund.ToString("0.00", CultureInfo.InvariantCulture),
                         (row.consumeCopy ?? 0).ToString(CultureInfo.InvariantCulture),
                         (row.consumeTimeLen ?? 0).ToString("0.##", CultureInfo.InvariantCulture),
@@ -228,6 +230,7 @@ namespace PsnMgr.Controllers.Consume
             return text.IndexOfAny(new[] { ',', '"', '\n', '\r' }) >= 0 ? "\"" + text + "\"" : text;
         }
 
+        /// <summary>消费模式文案：与系统参数 MODE_SF 一致（0记次/1记份/2键值/3金额/4菜谱/5时长/6自定义单价/255餐别模式）。</summary>
         private static string ConsumeModeText(int mode)
         {
             switch (mode)
@@ -236,23 +239,30 @@ namespace PsnMgr.Controllers.Consume
                 case 1: return "记份";
                 case 2: return "键值";
                 case 3: return "金额";
-                case 4: return "计时";
+                case 4: return "菜谱";
+                case 5: return "时长";
+                case 6: return "自定义单价";
+                case 255: return "餐别模式";
                 default: return "模式" + mode;
             }
         }
 
-        /// <summary>Data_Type 标签按 CS 口径展示；BS_Biz_Type 非空时前缀说明来源（文档 2.3 / Q01）。</summary>
+        /// <summary>
+        /// Data_Type 标签按 CS 权威语义展示（uSession.pas / uCorrectConsume.pas / uSFConsumeRpt.pas）：
+        /// 0正常消费 / 1手工补消费 / 2硬件纠错 / 3软件纠错 / 4纠错后消费 / 5假写卡 / 7未结算时长。
+        /// BS_Biz_Type 单独表示 BS 侧业务来源，不与 Data_Type 混用。
+        /// </summary>
         private static string DataTypeText(int dataType)
         {
             switch (dataType)
             {
                 case 0: return "正常消费";
-                case 1: return "纠错";
-                case 2: return "纠错/补消费";
-                case 3: return "纠错冲销";
-                case 4: return "补消费";
-                case 8: return "假写卡";
-                case 13: return "纠错假写卡";
+                case 1: return "手工补消费";
+                case 2: return "硬件纠错";
+                case 3: return "软件纠错";
+                case 4: return "纠错后消费";
+                case 5: return "假写卡";
+                case 7: return "未结算时长";
                 default: return "类型" + dataType;
             }
         }
@@ -370,6 +380,13 @@ namespace PsnMgr.Controllers.Consume
                 where += " AND c.System_No = @systemNo";
                 parameters.Add(SqlSession.P("@systemNo", ConsumeBiz.Trim(query.systemNo)));
             }
+            // 部门（含下级）：用 EXISTS 子查询，避免 COUNT/Sum 未 join ST_Department 时报错
+            if (!string.IsNullOrWhiteSpace(query.deptNo))
+            {
+                where += " AND EXISTS (SELECT 1 FROM dbo.ST_Person sp LEFT JOIN dbo.ST_Department sd ON sd.Dept_ID = sp.Dept_ID" +
+                         " WHERE sp.Person_ID = c.Person_ID AND sd.Dept_No LIKE @deptLike)";
+                parameters.Add(SqlSession.P("@deptLike", ConsumeBiz.Trim(query.deptNo) + "%"));
+            }
             return null;
         }
 
@@ -402,6 +419,8 @@ namespace PsnMgr.Controllers.Consume
         /// <summary>consume（默认，按消费时间）/ download（按上传时间）</summary>
         public string timeMode { get; set; }
         public string keyword { get; set; }
+        /// <summary>部门编号（含下级），后端按 Dept_No LIKE 'deptNo%' 过滤</summary>
+        public string deptNo { get; set; }
         public string personNo { get; set; }
         public int? personId { get; set; }
         public string mocNo { get; set; }

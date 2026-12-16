@@ -22,7 +22,7 @@ namespace PsnMgr.Controllers.Card
         [HttpGet]
         [Route("context")]
         [BsRequire("card:withdraw:view")]
-        public IHttpActionResult Context(int personId, string cardNo = null)
+        public IHttpActionResult Context(int personId = 0, string cardNo = null)
         {
             using (var db = SqlAccess.Open())
             {
@@ -107,6 +107,15 @@ namespace PsnMgr.Controllers.Card
                 clientBefore = parsedBefore;
             }
 
+            decimal? clientCard = null;
+            if (!string.IsNullOrWhiteSpace(request.CardBalance))
+            {
+                decimal parsedCard;
+                var cardError = FundBiz.ParseMoney(request.CardBalance, true, out parsedCard);
+                if (cardError != null) return BsApi.Fail(HttpStatusCode.BadRequest, "40020", "卡片余额" + cardError);
+                clientCard = parsedCard;
+            }
+
             using (var db = SqlAccess.Open())
             {
                 var previous = FundBiz.FindByRequest(db, request.RequestNo);
@@ -130,10 +139,15 @@ namespace PsnMgr.Controllers.Card
                 if (context.personIsDel == true) return BsApi.Fail((HttpStatusCode)422, "42201", "人员已注销，不能办理取款");
                 if (context.cardState != CardState.Normal)
                     return BsApi.Fail(HttpStatusCode.Conflict, "40922", "卡状态为" + CardState.Text(context.cardState) + "，不能取款");
+                var negativeReason = BalanceArrearsBiz.GuardNegative(db, request.PersonId);
+                if (negativeReason != null) return BsApi.Fail(HttpStatusCode.Conflict, "40924", negativeReason);
 
                 var before = context.balance ?? 0m;
                 var minBalance = context.minBalance ?? 0m;
                 var subsidyBefore = context.subsidyFund ?? 0m;
+                var isIc = CardBiz.IsIcCardType(context.typeNo) || CardBiz.IsIcCardType(context.infoCardType);
+                // 卡片口径：IC 卡取卡片实读余额；ID 卡或未读卡回退库内余额。库内 before 仍用于记账与余额校验
+                var cardBefore = isIc && clientCard != null ? clientCard.Value : before;
 
                 if (clientBefore != null && Math.Abs(clientBefore.Value - before) > 0.005m)
                     return BsApi.Fail(HttpStatusCode.Conflict, "40923", "余额已变化，请刷新后重试");
@@ -154,6 +168,10 @@ namespace PsnMgr.Controllers.Card
                             "超出可取款额：可取 " + (withdrawable < 0m ? 0m : withdrawable).ToString("0.00", CultureInfo.InvariantCulture)
                             + " 元（主账户 " + before.ToString("0.00", CultureInfo.InvariantCulture)
                             + " 元，保底 " + minBalance.ToString("0.00", CultureInfo.InvariantCulture) + " 元）");
+                    if (isIc && clientCard != null && amount > cardBefore - minBalance)
+                        return BsApi.Fail(HttpStatusCode.Conflict, "40921",
+                            "超出可取款额：卡片余额 " + cardBefore.ToString("0.00", CultureInfo.InvariantCulture)
+                            + " 元，保底 " + minBalance.ToString("0.00", CultureInfo.InvariantCulture) + " 元");
                 }
 
                 // 帐户密码必须校验，密码只用于比较，不落库
@@ -183,9 +201,10 @@ namespace PsnMgr.Controllers.Card
                         var inserted = db.Scalar(@"
 INSERT INTO dbo.ST_TakeFund (Person_ID, Take_Date, Take_Fund, User_No, Card_Balance, Remark)
 OUTPUT INSERTED.ID_KEY
-SELECT Person_ID, GETDATE(), ISNULL(Card_Balance, 0), @userNo, ISNULL(Card_Balance, 0), @remark
+SELECT Person_ID, GETDATE(), ISNULL(Card_Balance, 0), @userNo, @cardBefore, @remark
   FROM dbo.ST_Card WHERE Person_ID = @personId AND Card_State = 0",
                             SqlSession.P("@userNo", CardBiz.Cut(userNo, 20) ?? string.Empty),
+                            SqlSession.P("@cardBefore", cardBefore),
                             SqlSession.P("@remark", remark),
                             SqlSession.P("@personId", request.PersonId));
                         if (inserted == null)
@@ -216,11 +235,11 @@ UPDATE dbo.ST_Card
                         var inserted = db.Scalar(@"
 INSERT INTO dbo.ST_TakeFund (Person_ID, Take_Date, Take_Fund, User_No, Card_Balance, Remark)
 OUTPUT INSERTED.ID_KEY
-VALUES (@personId, GETDATE(), @amount, @userNo, @before, @remark)",
+VALUES (@personId, GETDATE(), @amount, @userNo, @cardBefore, @remark)",
                             SqlSession.P("@personId", request.PersonId),
                             SqlSession.P("@amount", amount),
                             SqlSession.P("@userNo", CardBiz.Cut(userNo, 20) ?? string.Empty),
-                            SqlSession.P("@before", before),
+                            SqlSession.P("@cardBefore", cardBefore),
                             SqlSession.P("@remark", remark));
                         flowId = inserted == null ? 0 : Convert.ToInt64(inserted, CultureInfo.InvariantCulture);
 
@@ -229,12 +248,12 @@ VALUES (@personId, GETDATE(), @amount, @userNo, @before, @remark)",
                         db.Exec(@"
 UPDATE dbo.ST_Card
    SET Card_Balance = ISNULL(Card_Balance, 0) - @amount,
-       IC_Balance   = @before - @amount,
+       IC_Balance   = @cardBefore - @amount,
        Update_Time  = GETDATE()
  WHERE Person_ID = @personId AND Card_State = 0
    AND ISNULL(Card_Balance, 0) - @amount >= @minBalance",
                             SqlSession.P("@amount", amount),
-                            SqlSession.P("@before", before),
+                            SqlSession.P("@cardBefore", cardBefore),
                             SqlSession.P("@personId", request.PersonId),
                             SqlSession.P("@minBalance", minBalance));
                         if (!FundBiz.BalanceApplied(db, request.PersonId, before - amount))
@@ -292,6 +311,8 @@ UPDATE dbo.ST_Card
                     amount = actual,
                     beforeBalance = before,
                     afterBalance = takeAll ? 0m : before - actual,
+                    cardBeforeBalance = cardBefore,
+                    cardAfterBalance = takeAll ? 0m : cardBefore - actual,
                     takeAll,
                     subsidyCleared,
                     opUser = userNo,
@@ -465,6 +486,7 @@ SELECT ID_KEY AS idKey, Request_No AS requestNo, Voucher_No AS voucherNo, Source
         public string CardNo { get; set; }
         public string Amount { get; set; }
         public string BeforeBalance { get; set; }
+        public string CardBalance { get; set; }
         public string Password { get; set; }
         public bool TakeAll { get; set; }
         public string Remark { get; set; }

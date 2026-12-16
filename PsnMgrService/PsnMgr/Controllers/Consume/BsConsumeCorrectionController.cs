@@ -68,6 +68,13 @@ namespace PsnMgr.Controllers.Consume
                     where += " AND c.MOC_No = @mocNo";
                     parameters.Add(SqlSession.P("@mocNo", ConsumeBiz.Trim(query.mocNo)));
                 }
+                // 部门（含下级）：EXISTS 子查询，兼容 COUNT 与列表查询
+                if (!string.IsNullOrWhiteSpace(query.deptNo))
+                {
+                    where += " AND EXISTS (SELECT 1 FROM dbo.ST_Person sp LEFT JOIN dbo.ST_Department sd ON sd.Dept_ID = sp.Dept_ID" +
+                             " WHERE sp.Person_ID = c.Person_ID AND sd.Dept_No LIKE @deptLike)";
+                    parameters.Add(SqlSession.P("@deptLike", ConsumeBiz.Trim(query.deptNo) + "%"));
+                }
 
                 var pageSize = ConsumeBiz.ClampPageSize(query.pageSize);
                 var page = ConsumeBiz.ClampPage(query.page);
@@ -131,6 +138,11 @@ namespace PsnMgr.Controllers.Consume
                     balanceAfter = after,
                     dbBalance = card.cardBalance,
                     icBalance = card.icBalance,
+                    // 物理写卡（IC 卡）：真实卡号仅用于写卡校验（expectCardNo），界面仍显示脱敏卡号 cardNo
+                    cardNoFull = card.cardNo,
+                    requireCardWrite = ConsumeCardWrite.IsRequired(db, card),
+                    isIcCard = ConsumeCardWrite.IsIcCard(db, card),
+                    writeBalance = after,
                     reasonTypes = ReasonTypes(),
                     confirmToken = ConsumeConfirmToken.Issue(db, idKey, CurrentUser, Purpose),
                     expireMinutes = 5,
@@ -188,6 +200,11 @@ namespace PsnMgr.Controllers.Consume
                     string.Equals(row.opUser, CurrentUser, StringComparison.OrdinalIgnoreCase))
                     return BsApi.Fail((HttpStatusCode)403, "40301", "不能纠错自己录入的流水，请由其他出纳或管理员操作");
 
+                // IC 卡资金安全：必须先写物理卡且卡号匹配，才允许记账（与充值/取款同口径）
+                string cwCode, cwMsg;
+                if (!ConsumeCardWrite.Check(db, card, request.cardWritten, request.writeCardNo, out cwCode, out cwMsg))
+                    return BsApi.Fail((HttpStatusCode)422, cwCode, cwMsg);
+
                 db.Begin();
                 try
                 {
@@ -200,25 +217,46 @@ namespace PsnMgr.Controllers.Consume
                         return BsApi.Fail((HttpStatusCode)409, "40901", "该笔流水已被处理，请刷新后重试");
                     }
 
-                    // 2. 插入负数冲销记录（字段来源是原记录，余额写纠错后的真实余额）
+                    // 2. 事务内锁定卡行：按提交时的当前余额计算冲销后的卡上/库余额
+                    var locked = ConsumeCard.Lock(db, row.personId);
+                    if (locked == null)
+                    {
+                        db.Rollback();
+                        return BsApi.Fail((HttpStatusCode)409, "40903", "卡账户不存在，无法退回余额");
+                    }
+                    // 字段口径：Before_Fund=本条流水消费金额（冲销为负）；Card_Balance=消费后卡上余额（IC 取 IC_Balance+delta，ID 取库余额）；DB_Balance=消费后库余额
+                    var dbBalanceAfter = locked.cardBalance + refund;
+                    var cardBalanceAfter = ConsumeCardWrite.IsIcCard(db, locked) ? (locked.icBalance ?? 0m) + refund : dbBalanceAfter;
+                    var afterSmallBalance = (locked.smallBalance ?? 0m) + smallRefund;
+                    if (dbBalanceAfter > limitFund)
+                    {
+                        db.Rollback();
+                        return BsApi.Fail((HttpStatusCode)409, "40905", $"纠错后余额将超过该机限额 {limitFund:0.00} 元，不允许纠错");
+                    }
+
+                    // 3. 插入负数冲销记录
                     db.Exec(@"
     INSERT INTO dbo.XF_Consume
           (Person_ID, System_No, Consume_Mode, Consume_Time, Consume_Fund, Before_Fund,
            Consume_Copy, Consume_TimeLen, Consume_Capacity, Repast_No, Ware_ID, MOC_No, COM_No,
            Card_Balance, DB_Balance, Card_SmallAccount, Data_Type, Remark,
            BS_Biz_Type, BS_Op_User)
-    SELECT Person_ID, System_No, Consume_Mode, GETDATE(), -Consume_Fund, Card_Balance,
+    SELECT Person_ID, System_No, Consume_Mode, GETDATE(), -Consume_Fund, -Consume_Fund,
            -ISNULL(Consume_Copy, 0), -ISNULL(Consume_TimeLen, 0), -ISNULL(Consume_Capacity, 0),
            Repast_No, Ware_ID, MOC_No, NULL,
-           Card_Balance + Consume_Fund, ISNULL(DB_Balance, Card_Balance) + Consume_Fund,
-           Card_SmallAccount + @smallRefund,
+           @cardBalanceAfter, @dbBalanceAfter, @afterSmallBalance,
            3, N'纠错冲销',
            1, @user
-      FROM dbo.XF_Consume WHERE ID_Key = @id", SqlSession.P("@smallRefund", smallRefund), SqlSession.P("@user", ConsumeBiz.Cut(CurrentUser, 20)), SqlSession.P("@id", request.idKey));
+      FROM dbo.XF_Consume WHERE ID_Key = @id",
+                        SqlSession.P("@cardBalanceAfter", cardBalanceAfter),
+                        SqlSession.P("@dbBalanceAfter", dbBalanceAfter),
+                        SqlSession.P("@afterSmallBalance", afterSmallBalance),
+                        SqlSession.P("@user", ConsumeBiz.Cut(CurrentUser, 20)),
+                        SqlSession.P("@id", request.idKey));
 
                     var reversalId = db.ScalarInt("SELECT CAST(SCOPE_IDENTITY() AS BIGINT)");
 
-                    // 3. 退回余额（同一事务内，行锁已在 Validate 之外的 UPDATE 上取得）
+                    // 4. 退回余额（同一事务内，卡行已加行锁）
                     ConsumeCard.Adjust(db, row.personId, refund, smallRefund);
                     var after = db.Scalar("SELECT ISNULL(Card_Balance, 0) FROM dbo.ST_Card WHERE Person_ID = @p", SqlSession.P("@p", row.personId));
 
@@ -363,7 +401,7 @@ namespace PsnMgr.Controllers.Consume
 
             row = db.QuerySingle<ConsumeFlowRow>(ConsumeFlow.SelectSql + " WHERE c.ID_KEY = @id", SqlSession.P("@id", idKey));
             if (row == null) return BsApi.NotFound("流水不存在，可能已被归档");
-            if (row.dataType == 3) return BsApi.Fail((HttpStatusCode)409, "40901", "该笔流水已被处理（已是纠错冲销记录），请刷新后重试");
+            if (row.dataType == 3) return BsApi.Fail((HttpStatusCode)409, "40901", "该笔流水已被处理（软件纠错记录），请刷新后重试");
             if (row.bizType == 4) return BsApi.Fail((HttpStatusCode)409, "40904", "该笔已冲正，不能重复处理");
             if (row.consumeFund <= 0) return BsApi.BadRequest("该笔不是正数消费流水，无法纠错");
 
@@ -398,6 +436,10 @@ namespace PsnMgr.Controllers.Consume
         public int? reasonType { get; set; }
         public string reason { get; set; }
         public string confirmToken { get; set; }
+        /// <summary>IC 卡是否已写物理卡（退款后余额）；requireCardWrite 时必须 true。</summary>
+        public bool cardWritten { get; set; }
+        /// <summary>写卡时读到的真实卡号，用于防拿错卡（与流水人员卡号比对）。</summary>
+        public string writeCardNo { get; set; }
     }
 
     public static class ConsumeCorrectionReason

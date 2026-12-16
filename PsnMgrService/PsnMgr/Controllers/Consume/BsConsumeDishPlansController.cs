@@ -186,7 +186,7 @@ namespace PsnMgr.Controllers.Consume
         [HttpDelete]
         [Route("cell")]
         [BsRequire("consume:dailyDish:update")]
-        public IHttpActionResult ClearCell(string areaNo, int weekNo, string repastNo)
+        public IHttpActionResult ClearCell(string areaNo = null, int weekNo = 0, string repastNo = null)
         {
             if (weekNo < 1 || weekNo > 7) return BsApi.BadRequest("星期必须是 1 到 7");
             var repast = ConsumeRules.Trim(repastNo);

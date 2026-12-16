@@ -423,9 +423,19 @@ SELECT c.ID_KEY AS idKey, c.Person_ID AS personId, p.Person_No AS personNo, p.Pe
                 "SELECT TOP 1 c.Person_ID AS personId, c.COM_No AS comNo FROM dbo.XF_Consume c WHERE c.ID_KEY = @id",
                 SqlSession.P("@id", idKey));
             if (flow == null) return new List<ConsumeFlowDetailRow>();
+            return DetailRows(db, flow, idKey);
+        }
+
+        /// <summary>
+        /// 菜品明细的统一口径：子表 XF_ConsumeDetail 有明细时取明细；
+        /// 没有子表明细但主表 XF_Consume.Ware_ID &gt; 0 时，代表有菜品消费且只有一个菜品，
+        /// 按主表补一条明细（覆盖终端上传、U盘导入、纠错冲销、冲正、导入回滚等只写主表的记录）。
+        /// </summary>
+        public static List<ConsumeFlowDetailRow> DetailRows(SqlSession db, ConsumeFlowRow flow, long idKey)
+        {
             // 终端写入的明细按 order_no（= 主记录的 COM_No）关联；BS 补录的明细用 "BS:"+ID_KEY 作 order_no，
             // 两者都命中，避免为了关联去改写 CS 的 COM_No 语义。
-            return db.Query<ConsumeFlowDetailRow>(@"
+            var rows = db.Query<ConsumeFlowDetailRow>(@"
 SELECT cd.id_key AS detailId, cd.order_no AS orderNo, cd.ware_id AS wareId, w.Ware_No AS wareNo, w.Ware_Name AS wareName,
        cd.ware_copies AS wareCopies, cd.ware_before_price AS wareBeforePrice, cd.ware_price AS warePrice,
        cd.ware_funds AS wareFunds, cd.remark AS remark, cd.BS_Row_Type AS rowType
@@ -437,6 +447,22 @@ SELECT cd.id_key AS detailId, cd.order_no AS orderNo, cd.ware_id AS wareId, w.Wa
                 SqlSession.P("@person", flow.personId),
                 SqlSession.P("@orderNo", ConsumeBiz.Cut(flow.comNo, 50) ?? string.Empty),
                 SqlSession.P("@bsOrder", "BS:" + idKey.ToString(CultureInfo.InvariantCulture)));
+            if (rows.Count > 0) return rows;
+            return db.Query<ConsumeFlowDetailRow>(@"
+SELECT 0 AS detailId, c.COM_No AS orderNo, c.Ware_ID AS wareId, w.Ware_No AS wareNo, w.Ware_Name AS wareName,
+       CASE WHEN ISNULL(c.Consume_Copy, 0) <> 0 THEN c.Consume_Copy
+            WHEN ISNULL(c.Consume_Fund, 0) < 0 THEN -1 ELSE 1 END AS wareCopies,
+       CAST(c.Consume_Fund AS decimal(18, 2)) AS wareBeforePrice,
+       CAST(CASE WHEN ISNULL(c.Consume_Copy, 0) <> 0
+                 THEN c.Consume_Fund / CAST(c.Consume_Copy AS decimal(18, 4))
+                 WHEN ISNULL(c.Consume_Fund, 0) < 0 THEN -c.Consume_Fund
+                 ELSE c.Consume_Fund END AS decimal(18, 2)) AS warePrice,
+       CAST(c.Consume_Fund AS decimal(18, 2)) AS wareFunds,
+       N'主表菜品（无明细）' AS remark, CAST(-1 AS int) AS rowType
+  FROM dbo.XF_Consume c
+  LEFT JOIN dbo.XF_WareInfo w ON w.Ware_ID = c.Ware_ID
+ WHERE c.ID_KEY = @id AND ISNULL(c.Ware_ID, 0) > 0",
+                SqlSession.P("@id", idKey));
         }
     }
 
@@ -453,6 +479,65 @@ SELECT cd.id_key AS detailId, cd.order_no AS orderNo, cd.ware_id AS wareId, w.Wa
         public decimal? wareFunds { get; set; }
         public string remark { get; set; }
         public int? rowType { get; set; }
+    }
+
+    /// <summary>
+    /// 纠错/冲正的物理写卡口径（与充值/取款一致）。与 NetCore 版 ConsumeCardWrite 一一对应。
+    /// IC 卡且参数 Card.Fund.RequireCardWritten=1 时，必须先写物理卡才允许记账，
+    /// 且写卡时上报的真实卡号必须与流水人员卡号一致，防止拿错卡。
+    /// </summary>
+    public static class ConsumeCardWrite
+    {
+        public static bool IsIcCard(SqlSession db, ConsumeCardRow card)
+        {
+            if (CardBiz.IsIcCardType(card.typeNo)) return true;
+            return CardBiz.IsIcCardType(CardBiz.CardInfoCardType(db));
+        }
+
+        public static bool IsRequired(SqlSession db, ConsumeCardRow card)
+        {
+            return IsIcCard(db, card) && CardBiz.ConfigInt(db, "Card.Fund.RequireCardWritten", 1) == 1;
+        }
+
+        public static bool Check(SqlSession db, ConsumeCardRow card, bool cardWritten, string writeCardNo,
+            out string code, out string message)
+        {
+            code = string.Empty; message = string.Empty;
+            if (!IsRequired(db, card)) return true;
+            if (!cardWritten)
+            {
+                code = "42207"; message = "IC 卡需先写卡，请放卡写入退款后余额再提交"; return false;
+            }
+            var expected = ConsumeBiz.Trim(card.cardNo);
+            var actual = ConsumeBiz.Trim(writeCardNo);
+            if (expected.Length > 0 && actual.Length > 0 && !string.Equals(expected, actual, StringComparison.Ordinal))
+            {
+                code = "42208"; message = "写卡卡号与该人员卡号不一致，请确认放对了卡"; return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// 手工补消费专用：只要该人员是 IC 卡就强制要求先写卡（不看 Card.Fund.RequireCardWritten 参数）。
+        /// 校验口径与 Check 相同：必须已写卡，且写卡读到的真实卡号与人员卡号一致。
+        /// </summary>
+        public static bool CheckForceIc(SqlSession db, ConsumeCardRow card, bool cardWritten, string writeCardNo,
+            out string code, out string message)
+        {
+            code = string.Empty; message = string.Empty;
+            if (!IsIcCard(db, card)) return true;
+            if (!cardWritten)
+            {
+                code = "42207"; message = "IC 卡需先写卡，请放卡写入补记后余额再提交"; return false;
+            }
+            var expected = ConsumeBiz.Trim(card.cardNo);
+            var actual = ConsumeBiz.Trim(writeCardNo);
+            if (expected.Length > 0 && actual.Length > 0 && !string.Equals(expected, actual, StringComparison.Ordinal))
+            {
+                code = "42208"; message = "写卡卡号与该人员卡号不一致，请确认放对了卡"; return false;
+            }
+            return true;
+        }
     }
 
     /// <summary>

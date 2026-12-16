@@ -293,7 +293,7 @@ namespace PsnMgr.Controllers.Consume
         [HttpGet]
         [Route("{batchNo}/items")]
         [BsRequire("consume:import:view")]
-        public IHttpActionResult Items(string batchNo, int? result, int page = 1, int pageSize = 100)
+        public IHttpActionResult Items(string batchNo, int? result = null, int page = 1, int pageSize = 100)
         {
             var db = SqlAccess.Open();
             try
@@ -375,6 +375,9 @@ namespace PsnMgr.Controllers.Consume
                     var transferCount = 0;
                     var deltas = new Dictionary<int, decimal>();
                     var running2 = new Dictionary<int, decimal>();
+                    // 卡上余额快照与卡类别：IC 卡流水 Card_Balance 取卡上余额，ID 卡与库余额相同
+                    var icRunning = new Dictionary<int, decimal>();
+                    var isIcCache = new Dictionary<int, bool>();
 
                     foreach (var item in items)
                     {
@@ -386,7 +389,12 @@ namespace PsnMgr.Controllers.Consume
                         var mocNo = MocOf(item, db);
                         var repastNo = RepastOf(item, db);
                         if (!running2.ContainsKey(personId))
-                            running2[personId] = ConsumeCard.Get(db, personId)?.cardBalance ?? 0m;
+                        {
+                            var cardRow0 = ConsumeCard.Get(db, personId);
+                            running2[personId] = cardRow0?.cardBalance ?? 0m;
+                            icRunning[personId] = cardRow0?.icBalance ?? 0m;
+                            isIcCache[personId] = cardRow0 != null && ConsumeCardWrite.IsIcCard(db, cardRow0);
+                        }
                         var balance = running2[personId];
 
                         if ((mode == 7 || mode == 8))
@@ -440,9 +448,9 @@ namespace PsnMgr.Controllers.Consume
                             AddDelta(deltas, personId, -fund);
                             running2[personId] = balance - fund;
                         }
-                        else if (dataType == 8)
+                        else if (dataType == 5)
                         {
-                            // 假写卡：Before_Fund 必须写 0（CS 2007.3.15 的修正），且不扣卡余额
+                            // 假写卡（Data_Type=5）：Before_Fund 必须写 0（CS 2007.3.15 的修正），且不扣卡余额
                             db.Exec(@"
     INSERT INTO dbo.XF_ConsumeFake
           (Person_ID, System_No, Consume_Mode, Consume_Time, Before_Fund, Consume_Fund, Consume_Copy, Consume_TimeLen,
@@ -461,23 +469,26 @@ namespace PsnMgr.Controllers.Consume
                         }
                         else
                         {
+                            // 字段口径：Before_Fund=本条流水消费金额；Card_Balance=消费后卡上余额（IC 取 IC_Balance-fund，ID 取库余额）；DB_Balance=消费后库余额
+                            var dbBalanceAfter = balance - fund;
+                            var cardBalanceAfter = isIcCache[personId] ? icRunning[personId] - fund : dbBalanceAfter;
                             db.Exec(@"
     INSERT INTO dbo.XF_Consume
           (Person_ID, System_No, Consume_Mode, Consume_Time, Consume_Fund, Before_Fund, Consume_Copy, Consume_TimeLen,
            Consume_Capacity, Repast_No, Ware_ID, MOC_No, COM_No, Card_Balance, DB_Balance, Card_SmallAccount,
            Data_Type, Remark, Download_Time, BS_Biz_Type, BS_Batch_No, BS_Op_User)
-    VALUES (@person, 'SF', @mode, @time, @fund, @before, @copies, 0, 0, @repast, @ware, @moc, NULL, @after, @after, 0,
+    VALUES (@person, 'SF', @mode, @time, @fund, @fund, @copies, 0, 0, @repast, @ware, @moc, NULL, @cardAfter, @dbAfter, 0,
             @dataType, N'U盘导入', GETDATE(), 3, @batch, @user)",
                                 SqlSession.P("@person", personId),
                                 SqlSession.P("@mode", mode),
                                 SqlSession.P("@time", item.consumeTime.Value),
                                 SqlSession.P("@fund", fund),
-                                SqlSession.P("@before", balance),
                                 SqlSession.P("@copies", CopiesOf(item)),
                                 SqlSession.P("@repast", repastNo),
                                 SqlSession.P("@ware", WareOf(item, db)),
                                 SqlSession.P("@moc", mocNo),
-                                SqlSession.P("@after", balance - fund),
+                                SqlSession.P("@cardAfter", cardBalanceAfter),
+                                SqlSession.P("@dbAfter", dbBalanceAfter),
                                 SqlSession.P("@dataType", dataType),
                                 SqlSession.P("@batch", batchNo),
                                 SqlSession.P("@user", ConsumeBiz.Cut(CurrentUser, 20)));
@@ -487,9 +498,10 @@ namespace PsnMgr.Controllers.Consume
                             consumeCount++;
                             AddDelta(deltas, personId, -fund);
                             running2[personId] = balance - fund;
+                            icRunning[personId] = icRunning[personId] - fund;
                         }
 
-                        if ((mode == 7 || mode == 8 || mode == 9 || mode == 10) || dataType == 8)
+                        if ((mode == 7 || mode == 8 || mode == 9 || mode == 10) || dataType == 5)
                             db.Exec("UPDATE dbo.BS_ImportItem SET Result = 1 WHERE Item_ID = @item",
                                 SqlSession.P("@item", item.itemId));
                     }
@@ -583,9 +595,9 @@ namespace PsnMgr.Controllers.Consume
                         {
                             AddDelta(deltas, item.personId.Value, fund);
                         }
-                        else if (dataType == 8)
+                        else if (dataType == 5)
                         {
-                            // 假写卡未动余额，回滚只清记录
+                            // 假写卡（Data_Type=5）未动余额，回滚只清记录
                             db.Exec("DELETE FROM dbo.XF_ConsumeFake WHERE Person_ID = @p AND Consume_Time = @t AND Consume_Fund = @f",
                                 SqlSession.P("@p", item.personId.Value),
                                 SqlSession.P("@t", item.consumeTime),
@@ -598,9 +610,9 @@ namespace PsnMgr.Controllers.Consume
           (Person_ID, System_No, Consume_Mode, Consume_Time, Consume_Fund, Before_Fund, Consume_Copy, Consume_TimeLen,
            Consume_Capacity, Repast_No, Ware_ID, MOC_No, COM_No, Card_Balance, DB_Balance, Card_SmallAccount,
            Data_Type, Remark, BS_Biz_Type, BS_Batch_No, BS_Op_User)
-    SELECT Person_ID, System_No, Consume_Mode, GETDATE(), -Consume_Fund, Card_Balance, 0, 0, 0, Repast_No, Ware_ID, MOC_No, NULL,
-           Card_Balance + Consume_Fund, ISNULL(DB_Balance, 0) + Consume_Fund, 0, 3, N'导入回滚', 3, @batch, @user
-      FROM dbo.XF_Consume WHERE ID_Key = @id",
+    SELECT Person_ID, System_No, Consume_Mode, GETDATE(), -Consume_Fund, -Consume_Fund, 0, 0, 0, Repast_No, Ware_ID, MOC_No, NULL,
+           Card_Balance + Consume_Fund, ISNULL(DB_Balance, Card_Balance) + Consume_Fund, 0, 3, N'导入回滚', 3, @batch, @user
+  FROM dbo.XF_Consume WHERE ID_Key = @id",
                                 SqlSession.P("@batch", batchNo),
                                 SqlSession.P("@user", ConsumeBiz.Cut(CurrentUser, 20)),
                                 SqlSession.P("@id", item.targetId.Value));
@@ -650,8 +662,8 @@ namespace PsnMgr.Controllers.Consume
         [HttpGet]
         [Route("batches")]
         [BsRequire("consume:import:view")]
-        public IHttpActionResult Batches(DateTime? beginTime, DateTime? endTime, int? status,
-            string keyword, int page = 1, int pageSize = 50)
+        public IHttpActionResult Batches(DateTime? beginTime = null, DateTime? endTime = null, int? status = null,
+            string keyword = null, int page = 1, int pageSize = 50)
         {
             var db = SqlAccess.Open();
             try
@@ -767,8 +779,12 @@ namespace PsnMgr.Controllers.Consume
             public int? personId;
             public string target;
 
-            /// <summary>Data_Type：bit6=假写卡(8)、bit7=纠错(2)、两者同置(13)、其余 0（CS 源码口径）。</summary>
-            public int dataType => fake && correct ? 13 : fake ? 8 : correct ? 2 : 0;
+            /// <summary>
+            /// Data_Type 按 CS 权威语义：0正常消费、1手工补消费、2硬件纠错、3软件纠错、
+            /// 4纠错后消费、5假写卡（uSFConsumeRpt.pas fi_DataType=5）、7未结算时长。
+            /// U盘导入文件的 mode 高位 bit6=假写卡、bit7=纠错仅用于分流；落库时假写卡写 5，纠错写 2，其余 0。
+            /// </summary>
+            public int dataType => fake ? 5 : correct ? 2 : 0;
         }
 
         /// <summary>
