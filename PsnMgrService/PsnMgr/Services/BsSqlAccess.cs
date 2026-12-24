@@ -138,6 +138,62 @@ namespace PsnMgr.Bs
             return rows.Count == 0 ? null : rows[0];
         }
 
+        /* ---------- 命名字典参数重载：供两后端共享业务层动态拼接 SQL 使用 ---------- */
+
+        public int Exec(string sql, IDictionary<string, object> parameters)
+        {
+            using (var cmd = Build(sql, ToSqlParameters(parameters)))
+            {
+                return cmd.ExecuteNonQuery();
+            }
+        }
+
+        public object Scalar(string sql, IDictionary<string, object> parameters)
+        {
+            using (var cmd = Build(sql, ToSqlParameters(parameters)))
+            {
+                var value = cmd.ExecuteScalar();
+                return value == null || value == DBNull.Value ? null : value;
+            }
+        }
+
+        public int ScalarInt(string sql, IDictionary<string, object> parameters)
+        {
+            var value = Scalar(sql, parameters);
+            return value == null ? 0 : Convert.ToInt32(value, CultureInfo.InvariantCulture);
+        }
+
+        public List<Dictionary<string, object>> QueryRows(string sql, IDictionary<string, object> parameters)
+        {
+            var rows = new List<Dictionary<string, object>>();
+            using (var cmd = Build(sql, ToSqlParameters(parameters)))
+            using (var reader = cmd.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    var row = new Dictionary<string, object>(reader.FieldCount, StringComparer.OrdinalIgnoreCase);
+                    for (var i = 0; i < reader.FieldCount; i++)
+                    {
+                        var raw = reader.GetValue(i);
+                        row[reader.GetName(i)] = raw == null || raw == DBNull.Value ? null : raw;
+                    }
+                    rows.Add(row);
+                }
+            }
+            return rows;
+        }
+
+        private static SqlParameter[] ToSqlParameters(IDictionary<string, object> parameters)
+        {
+            var list = new List<SqlParameter>();
+            if (parameters != null)
+            {
+                foreach (var kv in parameters)
+                    list.Add(new SqlParameter(kv.Key, kv.Value ?? DBNull.Value));
+            }
+            return list.ToArray();
+        }
+
         private SqlCommand Build(string sql, SqlParameter[] parameters)
         {
             var cmd = _connection.CreateCommand();

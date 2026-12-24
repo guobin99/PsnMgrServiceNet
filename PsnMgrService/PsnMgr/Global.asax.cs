@@ -37,10 +37,13 @@ namespace PsnMgr
 
             // 启动同步任务执行器：轮询 BS_SyncLog 的待执行记录并真正执行
             PsnMgr.Bs.SyncTaskRunner.Start();
+            // 启动考勤排班后台作业轮询器（按班次安排的大批量异步作业）
+            PsnMgrService.Services.Attendance.AttendanceJobTimer.Start();
         }
 
         protected void Application_End()
         {
+            PsnMgrService.Services.Attendance.AttendanceJobTimer.Stop();
             PsnMgr.Bs.SyncTaskRunner.Stop();
         }
 

@@ -6102,3 +6102,562 @@ GO
   e) 三个前端已同步回退（否则页面会因缺接口 404，菜单也不可见）；
   f) BS_ReportJob 与卡务中心共用，不得随本节回退删除。
 */
+
+/* ============================================================================
+   26. 考勤管理-基础设置（只增不删；均可重复执行）
+   覆盖：账套操作审计、规则参数元数据、年度法定假、人员变更日志、排班作业；
+         4 个可空/带默认值列、5 个索引；34 项参数元数据；9100 段菜单与 34 个权限码映射。
+   说明：本节不改名/不删除任何 CS 既有对象，回退只需停用页面并忽略 BS_ 新增对象。
+   ============================================================================ */
+
+IF OBJECT_ID(N'dbo.BS_KqAccountOp', N'U') IS NULL
+CREATE TABLE dbo.BS_KqAccountOp(
+    ID_KEY bigint IDENTITY(1,1) NOT NULL,
+    Account_Code varchar(10) NOT NULL,
+    Op_Type tinyint NOT NULL,
+    Step smallint NOT NULL CONSTRAINT DF_BS_KqAccountOp_Step DEFAULT(0),
+    Table_Name varchar(40) NULL,
+    Row_Count int NULL,
+    Result tinyint NOT NULL,
+    Operator varchar(20) NULL,
+    Op_Time datetime NOT NULL CONSTRAINT DF_BS_KqAccountOp_Time DEFAULT(GETDATE()),
+    Message varchar(400) NULL,
+    CONSTRAINT PK_BS_KqAccountOp PRIMARY KEY CLUSTERED (ID_KEY)
+);
+GO
+IF OBJECT_ID(N'dbo.BS_KqParamMeta', N'U') IS NULL
+CREATE TABLE dbo.BS_KqParamMeta(
+    Param_Code varchar(20) NOT NULL,
+    Display_Name varchar(40) NOT NULL,
+    Param_Group varchar(20) NOT NULL,
+    Value_Type tinyint NOT NULL CONSTRAINT DF_BS_KqParamMeta_Type DEFAULT(1),
+    Min_Value int NULL,
+    Max_Value int NULL,
+    Options varchar(200) NULL,
+    Default_Value varchar(100) NULL,
+    Is_Visible bit NOT NULL CONSTRAINT DF_BS_KqParamMeta_Vis DEFAULT(1),
+    Is_Readonly bit NOT NULL CONSTRAINT DF_BS_KqParamMeta_Ro DEFAULT(0),
+    Sort_No smallint NOT NULL CONSTRAINT DF_BS_KqParamMeta_Sort DEFAULT(0),
+    Help_Text varchar(400) NULL,
+    CONSTRAINT PK_BS_KqParamMeta PRIMARY KEY CLUSTERED (Param_Code)
+);
+GO
+IF OBJECT_ID(N'dbo.BS_KqHolidayYear', N'U') IS NULL
+CREATE TABLE dbo.BS_KqHolidayYear(
+    ID_KEY int IDENTITY(1,1) NOT NULL,
+    Holiday_Year smallint NOT NULL,
+    Holiday_Date varchar(10) NOT NULL,
+    Holiday_Name varchar(30) NOT NULL,
+    Day_Type tinyint NOT NULL CONSTRAINT DF_BS_KqHolidayYear_Type DEFAULT(0),
+    Source tinyint NOT NULL CONSTRAINT DF_BS_KqHolidayYear_Src DEFAULT(2),
+    Remark varchar(100) NULL,
+    User_No varchar(20) NULL,
+    Update_Date datetime NULL CONSTRAINT DF_BS_KqHolidayYear_Date DEFAULT(GETDATE()),
+    CONSTRAINT PK_BS_KqHolidayYear PRIMARY KEY CLUSTERED (ID_KEY)
+);
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='UX_BS_KqHolidayYear' AND object_id=OBJECT_ID(N'dbo.BS_KqHolidayYear'))
+CREATE UNIQUE INDEX UX_BS_KqHolidayYear ON dbo.BS_KqHolidayYear(Holiday_Year, Holiday_Date);
+GO
+IF OBJECT_ID(N'dbo.BS_KqPersonLog', N'U') IS NULL
+CREATE TABLE dbo.BS_KqPersonLog(
+    ID_KEY bigint IDENTITY(1,1) NOT NULL,
+    Person_ID int NOT NULL,
+    Change_Type tinyint NOT NULL,
+    Field_List varchar(200) NULL,
+    Old_Value varchar(400) NULL,
+    New_Value varchar(400) NULL,
+    Operator varchar(20) NULL,
+    Op_Time datetime NOT NULL CONSTRAINT DF_BS_KqPersonLog_Time DEFAULT(GETDATE()),
+    Remark varchar(200) NULL,
+    CONSTRAINT PK_BS_KqPersonLog PRIMARY KEY CLUSTERED (ID_KEY)
+);
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_BS_KqPersonLog_Person' AND object_id=OBJECT_ID(N'dbo.BS_KqPersonLog'))
+CREATE INDEX IX_BS_KqPersonLog_Person ON dbo.BS_KqPersonLog(Person_ID, Op_Time DESC);
+GO
+IF OBJECT_ID(N'dbo.BS_KqScheduleJob', N'U') IS NULL
+CREATE TABLE dbo.BS_KqScheduleJob(
+    Job_ID bigint IDENTITY(1,1) NOT NULL,
+    Job_Type tinyint NOT NULL,
+    Account_Code varchar(10) NOT NULL,
+    Start_Date varchar(10) NULL,
+    Class_No varchar(6) NULL,
+    Scope_Desc varchar(200) NULL,
+    Total int NOT NULL CONSTRAINT DF_BS_KqScheduleJob_Total DEFAULT(0),
+    Done int NOT NULL CONSTRAINT DF_BS_KqScheduleJob_Done DEFAULT(0),
+    Failed int NOT NULL CONSTRAINT DF_BS_KqScheduleJob_Fail DEFAULT(0),
+    Status tinyint NOT NULL CONSTRAINT DF_BS_KqScheduleJob_Status DEFAULT(0),
+    Operator varchar(20) NULL,
+    Create_Time datetime NOT NULL CONSTRAINT DF_BS_KqScheduleJob_Cr DEFAULT(GETDATE()),
+    Finish_Time datetime NULL,
+    Message varchar(400) NULL,
+    CONSTRAINT PK_BS_KqScheduleJob PRIMARY KEY CLUSTERED (Job_ID)
+);
+GO
+IF OBJECT_ID(N'dbo.BS_KqScheduleJobItem', N'U') IS NULL
+CREATE TABLE dbo.BS_KqScheduleJobItem(
+    ID_KEY bigint IDENTITY(1,1) NOT NULL,
+    Job_ID bigint NOT NULL,
+    Person_ID int NOT NULL,
+    Worktime_Date varchar(10) NULL,
+    Class_No varchar(6) NULL,
+    Result tinyint NOT NULL CONSTRAINT DF_BS_KqScheduleJobItem_R DEFAULT(0),
+    Message varchar(200) NULL,
+    CONSTRAINT PK_BS_KqScheduleJobItem PRIMARY KEY CLUSTERED (ID_KEY)
+);
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_BS_KqScheduleJobItem_Job' AND object_id=OBJECT_ID(N'dbo.BS_KqScheduleJobItem'))
+CREATE INDEX IX_BS_KqScheduleJobItem_Job ON dbo.BS_KqScheduleJobItem(Job_ID, Result);
+GO
+
+/* 新增列：全部可空或带默认值，CS 端无需改动 */
+IF COL_LENGTH(N'dbo.KQ_LeaveKind', N'BS_Is_Enable') IS NULL
+ALTER TABLE dbo.KQ_LeaveKind ADD BS_Is_Enable bit NOT NULL CONSTRAINT DF_KQ_LeaveKind_Enable DEFAULT(1);
+GO
+IF COL_LENGTH(N'dbo.KQ_LeaveKind', N'BS_Sort_No') IS NULL
+ALTER TABLE dbo.KQ_LeaveKind ADD BS_Sort_No int NOT NULL CONSTRAINT DF_KQ_LeaveKind_Sort DEFAULT(0);
+GO
+IF COL_LENGTH(N'dbo.KQ_LeaveKind', N'BS_Remark') IS NULL
+ALTER TABLE dbo.KQ_LeaveKind ADD BS_Remark varchar(100) NULL;
+GO
+IF COL_LENGTH(N'dbo.KQ_Person', N'BS_Remark') IS NULL
+ALTER TABLE dbo.KQ_Person ADD BS_Remark varchar(100) NULL;
+GO
+
+/* 新增索引：仅查询加速，不改变唯一性语义；已存在则跳过 */
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_KQ_SysParam_Code' AND object_id=OBJECT_ID(N'dbo.KQ_SysParam'))
+CREATE INDEX IX_KQ_SysParam_Code ON dbo.KQ_SysParam(Param_Code) INCLUDE(Param_Value);
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_KQ_DefineClassSub_Class_Date' AND object_id=OBJECT_ID(N'dbo.KQ_DefineClassSub'))
+CREATE INDEX IX_KQ_DefineClassSub_Class_Date ON dbo.KQ_DefineClassSub(Class_No, Worktime_Date);
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_KQ_Person_ClassNo' AND object_id=OBJECT_ID(N'dbo.KQ_Person'))
+CREATE INDEX IX_KQ_Person_ClassNo ON dbo.KQ_Person(Class_No) INCLUDE(Person_State);
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_KQ_RuleClassSub_Class' AND object_id=OBJECT_ID(N'dbo.KQ_RuleClassSub'))
+CREATE INDEX IX_KQ_RuleClassSub_Class ON dbo.KQ_RuleClassSub(Class_No, Shift_ClassNo);
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_ST_MOC_SysType' AND object_id=OBJECT_ID(N'dbo.ST_MOC'))
+CREATE INDEX IX_ST_MOC_SysType ON dbo.ST_MOC(System_No, KQ_MocType);
+GO
+
+/* 34 项考勤规则参数元数据：按 Param_Code 判存在，现场已有自定义元数据不覆盖 */
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'Late1S')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'Late1S',N'迟到第1段开始(分钟)',N'late_early',1,0,1440,NULL,N'1',1,0,10,N'迟到第1段起止（分钟），结束不得小于开始');
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'Late1E')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'Late1E',N'迟到第1段结束(分钟)',N'late_early',1,0,1440,NULL,N'5',1,0,11,NULL);
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'Late2S')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'Late2S',N'迟到第2段开始(分钟)',N'late_early',1,0,1440,NULL,N'5',1,0,12,NULL);
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'Late2E')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'Late2E',N'迟到第2段结束(分钟)',N'late_early',1,0,1440,NULL,N'10',1,0,13,NULL);
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'Late3S')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'Late3S',N'迟到第3段开始(分钟)',N'late_early',1,0,1440,NULL,N'10',1,0,14,NULL);
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'Late3E')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'Late3E',N'迟到第3段结束(分钟)',N'late_early',1,0,1440,NULL,N'30',1,0,15,NULL);
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'IS_Deducte')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'IS_Deducte',N'迟到早退是否扣全勤',N'late_early',2,0,1,NULL,N'1',1,0,16,N'1 表示迟到/早退扣全勤，0 表示不扣');
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'IsDeductLE')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'IsDeductLE',N'请假是否抵扣迟到早退',N'late_early',2,0,1,NULL,N'0',1,0,17,NULL);
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'Early1S')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'Early1S',N'早退第1段开始(分钟)',N'late_early',1,0,1440,NULL,N'6',1,0,20,N'早退第1段起止（分钟），结束不得小于开始');
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'Early1E')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'Early1E',N'早退第1段结束(分钟)',N'late_early',1,0,1440,NULL,N'10',1,0,21,NULL);
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'Early2S')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'Early2S',N'早退第2段开始(分钟)',N'late_early',1,0,1440,NULL,N'10',1,0,22,NULL);
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'Early2E')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'Early2E',N'早退第2段结束(分钟)',N'late_early',1,0,1440,NULL,N'11',1,0,23,NULL);
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'Early3S')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'Early3S',N'早退第3段开始(分钟)',N'late_early',1,0,1440,NULL,N'10',1,0,24,NULL);
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'Early3E')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'Early3E',N'早退第3段结束(分钟)',N'late_early',1,0,1440,NULL,N'30',1,0,25,NULL);
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'Brush_Time')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'Brush_Time',N'重复刷卡去重分钟数',N'convert',1,0,120,NULL,N'0',1,0,30,N'同一人该分钟内多次刷卡按一次计');
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'KQ_Card')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'KQ_Card',N'考勤卡位数',N'convert',1,5,10,NULL,N'10',1,0,31,N'卡号位数 5~10 位；决定卡号进制转换口径');
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'MinToHour')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'MinToHour',N'分钟转小时方式',N'convert',2,0,1,NULL,N'0',1,0,32,N'0=按 1 或 0.5 小时取整（需设置 OneHour/HalfHour）；1=按分钟精确计算（由 Decimal 控制小数位）');
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'OneHour')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'OneHour',N'折算1小时(分钟)',N'convert',1,1,1440,NULL,N'55',1,0,33,NULL);
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'HalfHour')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'HalfHour',N'折算0.5小时(分钟)',N'convert',1,1,1440,NULL,N'25',1,0,34,NULL);
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'HourToDay')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'HourToDay',N'小时转天方式',N'convert',2,0,1,NULL,N'1',1,0,35,N'0=按出勤比率折算 1 天/半天（需设置 OneDay/HalfDay/Absent_OneDay/Absent_HalfDay）；1=保留小数天数（由 Decimal 控制小数位）');
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'OneDay')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'OneDay',N'出勤比率折算1天(%)',N'convert',1,0,100,NULL,N'80',1,0,36,NULL);
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'HalfDay')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'HalfDay',N'出勤比率折算半天(%)',N'convert',1,0,100,NULL,N'20',1,0,37,NULL);
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'Absent_OneDay')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'Absent_OneDay',N'旷工比率折算1天(%)',N'convert',1,0,100,NULL,N'75',1,0,38,NULL);
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'Absent_HalfDay')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'Absent_HalfDay',N'旷工比率折算半天(%)',N'convert',1,0,100,NULL,N'25',1,0,39,NULL);
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'Decimal')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'Decimal',N'工时保留小数位',N'convert',1,0,4,NULL,N'2',1,0,40,NULL);
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'Leave_Standard')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'Leave_Standard',N'请假基准',N'leave_overtime',2,0,1,NULL,N'0',1,0,50,N'0=请假时长不超过应出勤，超出部分截断；1=以请假条为准，超出部分扣减实出勤');
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'Overtime_Standard')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'Overtime_Standard',N'加班基准',N'leave_overtime',2,0,1,NULL,N'0',1,0,51,N'关=按考勤班段计算加班；开=以加班条为准（无加班条不计加班，取班段与加班条的较小值）');
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'OverTimeBig')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'OverTimeBig',N'超过多少分钟计加班',N'leave_overtime',1,0,1440,NULL,N'29',1,0,52,NULL);
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'OverTimeDay')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'OverTimeDay',N'加班多少小时折算1天',N'leave_overtime',1,1,24,NULL,N'8',1,0,53,NULL);
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'Is_Auditing')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'Is_Auditing',N'启用请假加班审核流程',N'leave_overtime',2,0,1,NULL,N'0',1,0,54,N'开启后请假/加班需审核，联动微信端申请');
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'KQ_OutIn')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'KQ_OutIn',N'外进判定机号下界',N'machine',1,1,99,NULL,N'61',1,0,60,N'机号 >= 该值视为外进');
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'KQ_OutLeave')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'KQ_OutLeave',N'外出判定机号下界',N'machine',1,1,99,NULL,N'31',1,0,61,N'机号 >= 该值且 < 外进下界视为外出');
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'LastMonthlyDate')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'LastMonthlyDate',N'最后一次月报处理日期',N'system',5,NULL,NULL,NULL,N'',1,1,70,N'由月报处理写入，决定能否结转；规则页只读');
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'Is_SaturdayOrSunday')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'Is_SaturdayOrSunday',N'排班包含周六周日',N'system',2,0,1,NULL,N'0',1,1,71,N'由日历排班写入，规则页只读');
+GO
+
+/* 9100 段菜单（考勤管理-基础设置 8 页）与 33 条权限码映射（8 查看码 + 25 动作码；主键自增由表生成） */
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9100)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index) VALUES(9100,'BS','BS_9100',N'考勤管理',0,1,NULL,5);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9101)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index) VALUES(9101,'BS','BS_9101',N'基础设置',9100,1,NULL,1);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9102)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index) VALUES(9102,'BS','BS_910201',N'账套管理',9101,1,'/attendance/account',1);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9103)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index) VALUES(9103,'BS','BS_910202',N'考勤规则',9101,1,'/attendance/rule',2);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9104)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index) VALUES(9104,'BS','BS_910203',N'假种定义',9101,1,'/attendance/leave-type',3);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9105)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index) VALUES(9105,'BS','BS_910204',N'法定假定义',9101,1,'/attendance/holiday',4);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9106)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index) VALUES(9106,'BS','BS_910205',N'考勤机设置',9101,1,'/attendance/terminal',5);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9107)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index) VALUES(9107,'BS','BS_910206',N'人员考勤信息',9101,1,'/attendance/person',6);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9108)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index) VALUES(9108,'BS','BS_910207',N'班次设置',9101,1,'/attendance/shift',7);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9109)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index) VALUES(9109,'BS','BS_910208',N'安排班次',9101,1,'/attendance/schedule',8);
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9102)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9102,'BS_910201','01234');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9103)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9103,'BS_910202','01');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9104)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9104,'BS_910203','0123');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9105)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9105,'BS_910204','01234');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9106)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9106,'BS_910205','01234');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9107)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9107,'BS_910206','0123');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9108)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9108,'BS_910207','01234');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9109)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9109,'BS_910208','0123');
+GO
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9102 AND Right_ID=0)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9102,0,'attendance:account:view',NULL,N'BS考勤管理基础设置：查看');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9102 AND Right_ID=1)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9102,1,'attendance:account:create',NULL,N'BS考勤管理基础设置：新增');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9102 AND Right_ID=2)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9102,2,'attendance:account:carry',NULL,N'BS考勤管理基础设置：结转/转入');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9102 AND Right_ID=3)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9102,3,'attendance:account:delete',NULL,N'BS考勤管理基础设置：删除');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9102 AND Right_ID=4)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9102,4,'attendance:account:export',NULL,N'BS考勤管理基础设置：导出');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9103 AND Right_ID=0)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9103,0,'attendance:rule:view',NULL,N'BS考勤管理基础设置：查看');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9103 AND Right_ID=1)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9103,1,'attendance:rule:edit',NULL,N'BS考勤管理基础设置：编辑');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9104 AND Right_ID=0)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9104,0,'attendance:leaveType:view',NULL,N'BS考勤管理基础设置：查看');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9104 AND Right_ID=1)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9104,1,'attendance:leaveType:create',NULL,N'BS考勤管理基础设置：新增');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9104 AND Right_ID=2)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9104,2,'attendance:leaveType:update',NULL,N'BS考勤管理基础设置：修改');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9104 AND Right_ID=3)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9104,3,'attendance:leaveType:delete',NULL,N'BS考勤管理基础设置：删除');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9105 AND Right_ID=0)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9105,0,'attendance:holiday:view',NULL,N'BS考勤管理基础设置：查看');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9105 AND Right_ID=1)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9105,1,'attendance:holiday:create',NULL,N'BS考勤管理基础设置：新增');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9105 AND Right_ID=2)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9105,2,'attendance:holiday:update',NULL,N'BS考勤管理基础设置：修改');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9105 AND Right_ID=3)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9105,3,'attendance:holiday:delete',NULL,N'BS考勤管理基础设置：删除');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9105 AND Right_ID=4)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9105,4,'attendance:holiday:import',NULL,N'BS考勤管理基础设置：导入');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9106 AND Right_ID=0)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9106,0,'attendance:terminal:view',NULL,N'BS考勤管理基础设置：查看');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9106 AND Right_ID=1)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9106,1,'attendance:terminal:create',NULL,N'BS考勤管理基础设置：新增');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9106 AND Right_ID=2)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9106,2,'attendance:terminal:update',NULL,N'BS考勤管理基础设置：修改');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9106 AND Right_ID=3)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9106,3,'attendance:terminal:delete',NULL,N'BS考勤管理基础设置：删除');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9106 AND Right_ID=4)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9106,4,'attendance:terminal:test',NULL,N'BS考勤管理基础设置：联通测试');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9107 AND Right_ID=0)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9107,0,'attendance:person:view',NULL,N'BS考勤管理基础设置：查看');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9107 AND Right_ID=1)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9107,1,'attendance:person:update',NULL,N'BS考勤管理基础设置：修改');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9107 AND Right_ID=2)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9107,2,'attendance:person:batch',NULL,N'BS考勤管理基础设置：批量修改');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9107 AND Right_ID=3)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9107,3,'attendance:person:sync',NULL,N'BS考勤管理基础设置：同步');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9108 AND Right_ID=0)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9108,0,'attendance:shift:view',NULL,N'BS考勤管理基础设置：查看');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9108 AND Right_ID=1)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9108,1,'attendance:shift:create',NULL,N'BS考勤管理基础设置：新增');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9108 AND Right_ID=2)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9108,2,'attendance:shift:update',NULL,N'BS考勤管理基础设置：修改');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9108 AND Right_ID=3)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9108,3,'attendance:shift:delete',NULL,N'BS考勤管理基础设置：删除');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9108 AND Right_ID=4)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9108,4,'attendance:shift:preview',NULL,N'BS考勤管理基础设置：预览');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9109 AND Right_ID=0)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9109,0,'attendance:schedule:view',NULL,N'BS考勤管理基础设置：查看');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9109 AND Right_ID=1)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9109,1,'attendance:schedule:assign',NULL,N'BS考勤管理基础设置：按班次安排');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9109 AND Right_ID=2)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9109,2,'attendance:schedule:batch',NULL,N'BS考勤管理基础设置：日历排班');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9109 AND Right_ID=3)
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9109,3,'attendance:schedule:cancel',NULL,N'BS考勤管理基础设置：取消作业');
+GO
+
+/* 可选配置默认值（不覆盖现场已配置值） */
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Holiday.SyncToCs')
+INSERT INTO dbo.BS_SysConfig(Config_Key,Config_Value,Remark,Update_Time) VALUES('Kq.Holiday.SyncToCs','0',N'年度法定假是否回写循环假KQ_Holiday（0默认否）',GETDATE());
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Schedule.AsyncThreshold')
+INSERT INTO dbo.BS_SysConfig(Config_Key,Config_Value,Remark,Update_Time) VALUES('Kq.Schedule.AsyncThreshold','200',N'按班次安排超过该人数转异步作业',GETDATE());
+GO
+
+/* ============================================================================
+   27. 考勤管理-异常处理（只增不删；均可重复执行，不修改六张 CS 既有单据表结构）
+   覆盖：单据变更日志、批量登记作业头/明细（3 张 BS_ 表与 2 个索引）、
+         9110–9116 菜单、9111–9116 权限位、27 个权限码映射、3 个配置默认值。
+   ============================================================================ */
+
+IF OBJECT_ID(N'dbo.BS_KqExceptionLog', N'U') IS NULL
+CREATE TABLE dbo.BS_KqExceptionLog(
+    ID_KEY      bigint IDENTITY(1,1) NOT NULL,
+    Bill_Table  varchar(30)  NOT NULL,
+    Bill_ID     int          NOT NULL,
+    Action      tinyint      NOT NULL,
+    Field_List  varchar(200) NULL,
+    Old_Value   varchar(400) NULL,
+    New_Value   varchar(400) NULL,
+    Source      tinyint      NOT NULL CONSTRAINT DF_BS_KqExceptionLog_Src DEFAULT(2),
+    Operator    varchar(20)  NULL,
+    Op_Time     datetime     NOT NULL CONSTRAINT DF_BS_KqExceptionLog_Time DEFAULT(GETDATE()),
+    Remark      varchar(200) NULL,
+    CONSTRAINT PK_BS_KqExceptionLog PRIMARY KEY CLUSTERED (ID_KEY)
+);
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_BS_KqExceptionLog_Bill' AND object_id=OBJECT_ID(N'dbo.BS_KqExceptionLog'))
+CREATE INDEX IX_BS_KqExceptionLog_Bill ON dbo.BS_KqExceptionLog(Bill_Table, Bill_ID, Op_Time DESC);
+GO
+
+IF OBJECT_ID(N'dbo.BS_KqBatchJob', N'U') IS NULL
+CREATE TABLE dbo.BS_KqBatchJob(
+    Job_ID       bigint IDENTITY(1,1) NOT NULL,
+    Job_Type     tinyint      NOT NULL,
+    Account_Code varchar(10)  NOT NULL,
+    Start_Date   varchar(10)  NULL,
+    End_Date     varchar(10)  NULL,
+    Class_No     varchar(6)   NULL,
+    Kind_No      varchar(4)   NULL,
+    Param_Desc   varchar(300) NULL,
+    Total        int          NOT NULL CONSTRAINT DF_BS_KqBatchJob_Total DEFAULT(0),
+    Done         int          NOT NULL CONSTRAINT DF_BS_KqBatchJob_Done DEFAULT(0),
+    Failed       int          NOT NULL CONSTRAINT DF_BS_KqBatchJob_Fail DEFAULT(0),
+    Status       tinyint      NOT NULL CONSTRAINT DF_BS_KqBatchJob_Status DEFAULT(0),
+    Operator     varchar(20)  NULL,
+    Create_Time  datetime     NOT NULL CONSTRAINT DF_BS_KqBatchJob_Cr DEFAULT(GETDATE()),
+    Finish_Time  datetime     NULL,
+    Message      varchar(400) NULL,
+    CONSTRAINT PK_BS_KqBatchJob PRIMARY KEY CLUSTERED (Job_ID)
+);
+GO
+IF OBJECT_ID(N'dbo.BS_KqBatchJobItem', N'U') IS NULL
+CREATE TABLE dbo.BS_KqBatchJobItem(
+    ID_KEY      bigint IDENTITY(1,1) NOT NULL,
+    Job_ID      bigint       NOT NULL,
+    Person_ID   int          NOT NULL,
+    WorkDate    varchar(10)  NULL,
+    Target_ID   int          NULL,
+    Result      tinyint      NOT NULL CONSTRAINT DF_BS_KqBatchJobItem_R DEFAULT(0),
+    Message     varchar(200) NULL,
+    CONSTRAINT PK_BS_KqBatchJobItem PRIMARY KEY CLUSTERED (ID_KEY)
+);
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_BS_KqBatchJobItem_Job' AND object_id=OBJECT_ID(N'dbo.BS_KqBatchJobItem'))
+CREATE INDEX IX_BS_KqBatchJobItem_Job ON dbo.BS_KqBatchJobItem(Job_ID, Result);
+GO
+
+/* 异常处理菜单：9110（分组，父级 9100 考勤管理）→ 9111–9116 六个页面 */
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9110)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9110,'BS','BS_9110',N'异常处理',9100,1,NULL,2);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9111)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9111,'BS','BS_911001',N'请假登记',9110,1,'/attendance/leave',1);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9112)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9112,'BS','BS_911002',N'班次调整',9110,1,'/attendance/adjust',2);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9113)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9113,'BS','BS_911003',N'调休补班',9110,1,'/attendance/makeup',3);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9114)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9114,'BS','BS_911004',N'加班登记',9110,1,'/attendance/overtime',4);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9115)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9115,'BS','BS_911005',N'增补刷卡',9110,1,'/attendance/makeup-card',5);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9116)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9116,'BS','BS_911006',N'补出勤补加班',9110,1,'/attendance/supplement',6);
+GO
+
+/* 权限位：请假 7 位（含申请审批、解锁），其余按查看+动作；未审核/批量默认不改变既有角色授权 */
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9111)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9111,'BS_911001','0123456');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9112)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9112,'BS_911002','012');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9113)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9113,'BS_911003','01234');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9114)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9114,'BS_911004','0123');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9115)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9115,'BS_911005','0123');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9116)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9116,'BS_911006','0123');
+GO
+
+/* 27 个权限码映射（6 查看 + 19 模块动作 + apply:audit + exception:unlock） */
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9111 AND Right_ID='0')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9111,'0','attendance:leave:view',NULL,N'BS考勤异常处理：查看请假登记');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9111 AND Right_ID='1')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9111,'1','attendance:leave:create',NULL,N'BS考勤异常处理：新增请假登记');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9111 AND Right_ID='2')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9111,'2','attendance:leave:update',NULL,N'BS考勤异常处理：修改请假登记');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9111 AND Right_ID='3')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9111,'3','attendance:leave:delete',NULL,N'BS考勤异常处理：删除请假登记');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9111 AND Right_ID='4')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9111,'4','attendance:leave:batch',NULL,N'BS考勤异常处理：批量请假');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9111 AND Right_ID='5')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9111,'5','attendance:apply:audit',NULL,N'BS考勤异常处理：微信考勤申请审批');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9111 AND Right_ID='6')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9111,'6','attendance:exception:unlock',NULL,N'BS考勤异常处理：已审核单据解锁');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9112 AND Right_ID='0')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9112,'0','attendance:adjust:view',NULL,N'BS考勤异常处理：查看班次调整');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9112 AND Right_ID='1')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9112,'1','attendance:adjust:update',NULL,N'BS考勤异常处理：登记/修改/删除班次调整');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9112 AND Right_ID='2')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9112,'2','attendance:adjust:batch',NULL,N'BS考勤异常处理：批量班次调整/删除窗口调整');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9113 AND Right_ID='0')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9113,'0','attendance:makeup:view',NULL,N'BS考勤异常处理：查看调休补班');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9113 AND Right_ID='1')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9113,'1','attendance:makeup:create',NULL,N'BS考勤异常处理：新增调休补班');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9113 AND Right_ID='2')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9113,'2','attendance:makeup:update',NULL,N'BS考勤异常处理：修改调休补班');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9113 AND Right_ID='3')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9113,'3','attendance:makeup:delete',NULL,N'BS考勤异常处理：删除调休补班');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9113 AND Right_ID='4')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9113,'4','attendance:makeup:batch',NULL,N'BS考勤异常处理：批量调休补班');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9114 AND Right_ID='0')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9114,'0','attendance:overtime:view',NULL,N'BS考勤异常处理：查看加班登记');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9114 AND Right_ID='1')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9114,'1','attendance:overtime:create',NULL,N'BS考勤异常处理：新增加班登记');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9114 AND Right_ID='2')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9114,'2','attendance:overtime:update',NULL,N'BS考勤异常处理：修改加班登记');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9114 AND Right_ID='3')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9114,'3','attendance:overtime:delete',NULL,N'BS考勤异常处理：删除加班登记');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9115 AND Right_ID='0')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9115,'0','attendance:makeupCard:view',NULL,N'BS考勤异常处理：查看增补刷卡');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9115 AND Right_ID='1')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9115,'1','attendance:makeupCard:create',NULL,N'BS考勤异常处理：新增补卡登记');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9115 AND Right_ID='2')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9115,'2','attendance:makeupCard:update',NULL,N'BS考勤异常处理：修改补卡登记');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9115 AND Right_ID='3')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9115,'3','attendance:makeupCard:delete',NULL,N'BS考勤异常处理：删除补卡登记');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9116 AND Right_ID='0')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9116,'0','attendance:supplement:view',NULL,N'BS考勤异常处理：查看补出勤补加班');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9116 AND Right_ID='1')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9116,'1','attendance:supplement:create',NULL,N'BS考勤异常处理：新增补出勤补加班');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9116 AND Right_ID='2')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9116,'2','attendance:supplement:update',NULL,N'BS考勤异常处理：修改补出勤补加班');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9116 AND Right_ID='3')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9116,'3','attendance:supplement:delete',NULL,N'BS考勤异常处理：删除补出勤补加班');
+GO
+
+/* 可选配置默认值（不覆盖现场已配置值） */
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Exception.BatchSyncLimit')
+INSERT INTO dbo.BS_SysConfig(Config_Key,Config_Value,Remark,Update_Time) VALUES('Kq.Exception.BatchSyncLimit','200',N'批量请假/班次调整同步执行人数或单元格阈值（默认200），超过转后台作业',GETDATE());
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Exception.BatchPageSize')
+INSERT INTO dbo.BS_SysConfig(Config_Key,Config_Value,Remark,Update_Time) VALUES('Kq.Exception.BatchPageSize','50',N'异常处理后台作业每片处理条数（默认50）',GETDATE());
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Exception.AllowUnlock')
+INSERT INTO dbo.BS_SysConfig(Config_Key,Config_Value,Remark,Update_Time) VALUES('Kq.Exception.AllowUnlock','1',N'是否允许解锁已审核单据后更正（1允许，0隐藏并拒绝解锁）',GETDATE());
+GO
+
+/*---------- 12.x 考勤规则参数元数据修正：纠正写反的说明、卡位数放宽到 5~10 ----------*/
+UPDATE dbo.BS_KqParamMeta SET Value_Type=1, Min_Value=5, Max_Value=10, Options=NULL, Help_Text=N'卡号位数 5~10 位；决定卡号进制转换口径' WHERE Param_Code=N'KQ_Card';
+UPDATE dbo.BS_KqParamMeta SET Display_Name=N'分钟转小时方式', Help_Text=N'0=按 1 或 0.5 小时取整（需设置 OneHour/HalfHour）；1=按分钟精确计算（由 Decimal 控制小数位）' WHERE Param_Code=N'MinToHour';
+UPDATE dbo.BS_KqParamMeta SET Display_Name=N'小时转天方式', Help_Text=N'0=按出勤比率折算 1 天/半天（需设置 OneDay/HalfDay/Absent_OneDay/Absent_HalfDay）；1=保留小数天数（由 Decimal 控制小数位）' WHERE Param_Code=N'HourToDay';
+UPDATE dbo.BS_KqParamMeta SET Help_Text=N'0=请假时长不超过应出勤，超出部分截断；1=以请假条为准，超出部分扣减实出勤' WHERE Param_Code=N'Leave_Standard';
+UPDATE dbo.BS_KqParamMeta SET Display_Name=N'加班基准', Help_Text=N'关=按考勤班段计算加班；开=以加班条为准（无加班条不计加班，取班段与加班条的较小值）' WHERE Param_Code=N'Overtime_Standard';
+UPDATE dbo.BS_KqParamMeta SET Help_Text=N'剩余分钟达到该阈值即按 1 小时计（MinToHour=0 时生效）' WHERE Param_Code=N'OneHour';
+UPDATE dbo.BS_KqParamMeta SET Help_Text=N'剩余分钟达到该阈值即按 0.5 小时计（MinToHour=0 时生效）' WHERE Param_Code=N'HalfHour';
+UPDATE dbo.BS_KqParamMeta SET Help_Text=N'出勤率达到该比率折算 1 天（HourToDay=0 时生效）' WHERE Param_Code=N'OneDay';
+UPDATE dbo.BS_KqParamMeta SET Help_Text=N'出勤率达到该比率折算 0.5 天（HourToDay=0 时生效）' WHERE Param_Code=N'HalfDay';
+UPDATE dbo.BS_KqParamMeta SET Help_Text=N'旷工率达到该比率折算 1 天（HourToDay=0 时生效）' WHERE Param_Code=N'Absent_OneDay';
+UPDATE dbo.BS_KqParamMeta SET Help_Text=N'旷工率达到该比率折算 0.5 天（HourToDay=0 时生效）' WHERE Param_Code=N'Absent_HalfDay';
+GO
+
+/*---------- 12.x 异常处理：补齐加班登记/增补刷卡/补出勤补加班的批量权限码 ----------*/
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9114 AND Right_ID='4')
+BEGIN
+    INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9114,'4','attendance:overtime:batch',NULL,N'BS考勤异常处理：批量加班登记');
+    UPDATE dbo.BS_SysConfig SET Config_Value=CONVERT(VARCHAR(20),(CASE WHEN ISNUMERIC(Config_Value)=1 THEN CONVERT(INT,Config_Value) ELSE 1 END)+1) WHERE Config_Key='Permission.Version';
+END
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9115 AND Right_ID='4')
+BEGIN
+    INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9115,'4','attendance:makeupCard:batch',NULL,N'BS考勤异常处理：批量增补刷卡');
+    UPDATE dbo.BS_SysConfig SET Config_Value=CONVERT(VARCHAR(20),(CASE WHEN ISNUMERIC(Config_Value)=1 THEN CONVERT(INT,Config_Value) ELSE 1 END)+1) WHERE Config_Key='Permission.Version';
+END
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9116 AND Right_ID='4')
+BEGIN
+    INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9116,'4','attendance:supplement:batch',NULL,N'BS考勤异常处理：批量补出勤补加班');
+    UPDATE dbo.BS_SysConfig SET Config_Value=CONVERT(VARCHAR(20),(CASE WHEN ISNUMERIC(Config_Value)=1 THEN CONVERT(INT,Config_Value) ELSE 1 END)+1) WHERE Config_Key='Permission.Version';
+END
+GO

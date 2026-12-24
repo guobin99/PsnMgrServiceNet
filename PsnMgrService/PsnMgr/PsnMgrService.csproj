@@ -16,6 +16,7 @@
     <RootNamespace>PsnMgr</RootNamespace>
     <AssemblyName>PsnMgr</AssemblyName>
     <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <LangVersion>latest</LangVersion>
     <MvcBuildViews>false</MvcBuildViews>
     <UseIISExpress>true</UseIISExpress>
     <Use64BitIISExpress />
@@ -306,6 +307,8 @@
     <Compile Include="Controllers\ST_PersonController.cs" />
     <Compile Include="Controllers\ST_UserInfoController.cs" />
     <Compile Include="Controllers\Consume\BsConsumeControllerBase.cs" />
+    <Compile Include="Controllers\Attendance\BsAttendanceController.cs" />
+    <Compile Include="Controllers\Attendance\BsAttendanceExceptionController.cs" />
     <Compile Include="Controllers\Consume\BsConsumeAreasController.cs" />
     <Compile Include="Controllers\Consume\BsConsumeBiometricController.cs" />
     <Compile Include="Controllers\Consume\BsConsumeDishPlansController.cs" />
@@ -1119,6 +1122,28 @@
     <Compile Include="Services\ApiLogHandler.cs" />
     <Compile Include="Services\BsSupport.cs" />
     <Compile Include="Services\BsModuleSupport.cs" />
+    <Compile Include="Services\Attendance\AttendanceAccounts.cs" />
+    <Compile Include="Services\Attendance\AttendanceExceptionApplies.cs" />
+    <Compile Include="Services\Attendance\AttendanceExceptionFill.cs" />
+    <Compile Include="Services\Attendance\AttendanceExceptionSupply.cs" />
+    <Compile Include="Services\Attendance\AttendanceExceptionOvertime.cs" />
+    <Compile Include="Services\Attendance\AttendanceExceptionRest.cs" />
+    <Compile Include="Services\Attendance\AttendanceExceptionClassAdjust.cs" />
+    <Compile Include="Services\Attendance\AttendanceExceptionLeaves.cs" />
+    <Compile Include="Services\Attendance\AttendanceExceptionJobs.cs" />
+    <Compile Include="Services\Attendance\AttendanceExceptionModels.cs" />
+    <Compile Include="Services\Attendance\AttendanceExceptionBase.cs" />
+    <Compile Include="Services\Attendance\AttendanceExceptionBatchExtra.cs" />
+    <Compile Include="Services\Attendance\AttendanceHolidays.cs" />
+    <Compile Include="Services\Attendance\AttendanceJobTimer.cs" />
+    <Compile Include="Services\Attendance\AttendanceLeaveTypes.cs" />
+    <Compile Include="Services\Attendance\AttendanceModels.cs" />
+    <Compile Include="Services\Attendance\AttendancePersons.cs" />
+    <Compile Include="Services\Attendance\AttendanceRules.cs" />
+    <Compile Include="Services\Attendance\AttendanceSchedules.cs" />
+    <Compile Include="Services\Attendance\AttendanceShifts.cs" />
+    <Compile Include="Services\Attendance\AttendanceSupport.cs" />
+    <Compile Include="Services\Attendance\AttendanceTerminals.cs" />
     <Compile Include="Services\BsSqlAccess.cs" />
     <Compile Include="Services\BsConfigSupport.cs" />
     <Compile Include="Services\BsConsumeSupport.cs" />
