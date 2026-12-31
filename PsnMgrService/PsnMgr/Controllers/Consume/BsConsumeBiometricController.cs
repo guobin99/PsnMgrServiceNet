@@ -257,7 +257,7 @@ SELECT p.Person_ID AS personId, p.Person_No AS personNo, p.Person_Name AS person
             if (blocked != null) return blocked;
 
             var scope = BuildScope(db, request);
-            if (scope.withFeature == 0) return BsApi.Fail((HttpStatusCode)400, "40404", "范围内没有可下发人员（需有特征且人员编号为数值）");
+            if (scope.withFeature == 0) return BsApi.Fail((HttpStatusCode)400, "40404", "范围内没有可下发人员");
             var capacity = device.faceCapacity.HasValue && device.faceCapacity.Value > 0 ? device.faceCapacity.Value : 5000;
             if (scope.withFeature > capacity)
                 return BsApi.Fail((HttpStatusCode)409, "40406",
@@ -272,7 +272,7 @@ SELECT p.Person_ID AS personId, p.Person_No AS personNo, p.Person_Name AS person
                 var accepted = BioBatch.Accept(db, no, BioBatch.OpUpload, "PushList", request != null && request.Increment == true,
                     scope.withFeature, scope.skipped, CurrentUser, scoped ? string.Join(",", scope.personIds) : null);
                 ConsumeLog.Write(db, "BS_BioSyncLog", accepted.batchNo, "SYNC", null, null,
-                    string.Format(CultureInfo.InvariantCulture, "设备 {0} 上传人员：{1} 人（跳过 {2} 人）", no, scope.withFeature, scope.skipped.Count),
+                    string.Format(CultureInfo.InvariantCulture, "设备 {0} 上传人员：{1} 人{2}", no, scope.withFeature, scope.skipped.Count > 0 ? string.Format(CultureInfo.InvariantCulture, "（跳过 {0} 人）", scope.skipped.Count) : string.Empty),
                     CurrentUser, ClientIp);
                 BsAudit.Log("consume-biometric", "sync", "biosync", accepted.batchNo, null,
                     new { total = scope.withFeature, increment = request != null && request.Increment == true });
@@ -881,7 +881,8 @@ SELECT Log_ID AS logId, MOC_No AS mocNo, Batch_No AS batchNo, Op_Type AS opType,
 
         /// <summary>
         /// 下发范围：按部门（含下级）、指定人员或全部启用人员。
-        /// 判定口径照搬 CS：人员编号必须是数值（硬件按数值寻址），且须有有效特征（指纹/人脸/掌静脉）。
+        /// 所有在册人员均可下发（含无有效人脸/指纹特征、非数值人员编号），便于先在终端建立人员信息再现场录入特征；
+        /// 数值编号、部门编号缺失等仅作统计提示，不再跳过。
         /// </summary>
         private static ConsumeBioScope BuildScope(SqlSession db, ConsumeBioScopeRequest request)
         {
@@ -916,18 +917,9 @@ SELECT p.Person_ID AS personId, p.Person_No AS personNo, p.Person_Name AS person
             foreach (var row in rows)
             {
                 var personNo = ConsumeRules.Trim(row.personNo);
-                if (row.regCount <= 0 && row.hasPhoto == 0)
-                {
-                    scope.skipped.Add(new { personNo, personName = row.personName, reason = "无有效人脸或指纹特征" });
-                    continue;
-                }
-                if (personNo.Length == 0 || !personNo.All(char.IsDigit))
-                {
-                    scope.nonNumeric++;
-                    scope.skipped.Add(new { personNo, personName = row.personName, reason = "人员编号非数值" });
-                    continue;
-                }
+                if (personNo.Length == 0 || !personNo.All(char.IsDigit)) scope.nonNumeric++;
                 if (string.IsNullOrWhiteSpace(row.deptNo)) scope.noDept++;
+                // 无特征、非数值编号均不过滤：终端先有人员信息后可在机器上录人脸/指纹
                 scope.withFeature++;
                 scope.personIds.Add(row.personId);
             }
@@ -1004,7 +996,7 @@ SELECT d.Dept_ID AS deptId, d.Dept_No AS deptNo, d.Dept_Name AS deptName,
             else row.userTypeText = "用户";
 
             var personNo = ConsumeRules.Trim(row.personNo);
-            row.canSync = personNo.Length > 0 && personNo.All(char.IsDigit);
+            row.canSync = personNo.Length > 0;
             row.featureText = row.hasFace == 1 ? "人脸" : (row.hasVein == 1 ? "掌静脉" : (row.regCount > 0 ? "指纹" : "未注册"));
         }
 

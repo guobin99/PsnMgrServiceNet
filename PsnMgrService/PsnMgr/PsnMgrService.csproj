@@ -1328,7 +1328,42 @@
   </ItemGroup>
   <ItemGroup>
     <Service Include="{508349B6-6B84-4DF5-91F0-309BEEBAD82D}" />
-  </ItemGroup>
+  </ItemGroup><ItemGroup>
+
+    <Compile Include="Controllers\Attendance\BsAttendanceDataController.cs" />
+
+    <Compile Include="Controllers\Attendance\BsAttendanceReportController.cs" />
+
+    <Compile Include="Services\Attendance\\AttendanceDataBio.cs" />
+
+    <Compile Include="Services\Attendance\\AttendanceDataCommon.cs" />
+
+    <Compile Include="Services\Attendance\\AttendanceDataDaily.cs" />
+
+    <Compile Include="Services\Attendance\\AttendanceDataImport.cs" />
+    <Compile Include="Services\Attendance\AttendanceImportFormat.cs" />
+
+    <Compile Include="Services\Attendance\\AttendanceDataJobs.cs" />
+
+    <Compile Include="Services\Attendance\\AttendanceDataMeta.cs" />
+
+    <Compile Include="Services\Attendance\\AttendanceDataModels.cs" />
+
+    <Compile Include="Services\Attendance\\AttendanceDataQuery.cs" />
+
+    <Compile Include="Services\Attendance\\AttendanceReportDaily.cs" />
+
+    <Compile Include="Services\Attendance\\AttendanceReportExport.cs" />
+
+    <Compile Include="Services\Attendance\\AttendanceReportMonthly.cs" />
+
+    <Compile Include="Services\Attendance\\AttendanceReportSchema.cs" />
+
+    <Compile Include="Services\Attendance\\AttendanceReportYearly.cs" />
+
+    <Compile Include="Services\Attendance\\AttendanceSupport.cs" />
+
+</ItemGroup>
   <PropertyGroup>
     <VisualStudioVersion Condition="'$(VisualStudioVersion)' == ''">10.0</VisualStudioVersion>
     <VSToolsPath Condition="'$(VSToolsPath)' == ''">$(MSBuildExtensionsPath32)\Microsoft\VisualStudio\v$(VisualStudioVersion)</VSToolsPath>

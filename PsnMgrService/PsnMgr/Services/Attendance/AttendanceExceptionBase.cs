@@ -295,23 +295,30 @@ VALUES (@t, @id, 5, 'unlockToken', @old, @new, 2, @u, GETDATE(), @r); SELECT CAS
 
         public static List<Dictionary<string, object>> LoadDepartments(SqlSession db)
         {
-            return db.QueryRows("SELECT Dept_ID AS DeptId, Dept_Name AS DeptName, BS_Parent_ID AS ParentId FROM dbo.ST_Department ORDER BY Dept_ID");
+            var rows = db.QueryRows("SELECT Dept_ID AS DeptId, Dept_Name AS DeptName, Dept_No AS DeptNo, BS_Parent_ID AS ParentId FROM dbo.ST_Department ORDER BY Dept_ID");
+            var byNo = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var r in rows)
+            {
+                var no = Att.Trim(r["DeptNo"]);
+                if (no.Length > 0 && !byNo.ContainsKey(no)) byNo[no] = r;
+            }
+            foreach (var r in rows)
+            {
+                var no = Att.Trim(r["DeptNo"]);
+                if (no.Length <= 2) continue;
+                var parentNo = no.Substring(0, no.Length - 2);
+                Dictionary<string, object> parent;
+                if (byNo.TryGetValue(parentNo, out parent) && Att.Int(parent["DeptId"]) != Att.Int(r["DeptId"]))
+                    r["ParentId"] = parent["DeptId"];
+            }
+            return rows;
         }
 
         public static HashSet<int> DeptWithChildren(SqlSession db, int? deptId)
         {
-            var all = db.QueryRows("SELECT Dept_ID AS DeptId, BS_Parent_ID AS ParentId FROM dbo.ST_Department")
-                .Select(r => new { Id = Att.Int(r["DeptId"]), Parent = Att.NInt(r["ParentId"]) }).ToList();
-            if (!deptId.HasValue || deptId.Value <= 0) return new HashSet<int>(all.Select(x => x.Id));
-            var set = new HashSet<int> { deptId.Value };
-            var queue = new Queue<int>(); queue.Enqueue(deptId.Value);
-            while (queue.Count > 0)
-            {
-                var cur = queue.Dequeue();
-                foreach (var ch in all.Where(x => x.Parent == cur))
-                    if (set.Add(ch.Id)) queue.Enqueue(ch.Id);
-            }
-            return set;
+            if (!deptId.HasValue || deptId.Value <= 0)
+                return new HashSet<int>(db.QueryRows("SELECT Dept_ID FROM dbo.ST_Department").Select(r => Att.Int(r["Dept_ID"])));
+            return Att.DeptSubtreeSet(db, new[] { deptId.Value });
         }
 
         /// <summary>列表可见部门集合：返回 null 表示不受限（管理员且未选部门）；返回空集合表示无权查看。</summary>

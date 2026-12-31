@@ -6661,3 +6661,698 @@ BEGIN
     UPDATE dbo.BS_SysConfig SET Config_Value=CONVERT(VARCHAR(20),(CASE WHEN ISNUMERIC(Config_Value)=1 THEN CONVERT(INT,Config_Value) ELSE 1 END)+1) WHERE Config_Key='Permission.Version';
 END
 GO
+
+SET QUOTED_IDENTIFIER ON;
+SET ANSI_NULLS ON;
+GO
+
+/* ============================================================================
+   28. 考勤管理-考勤数据（只增不删；均可重复执行，不修改 KQ_Download/KQ_BrushCard/
+       KQ_InOutData/KQ_Daily 及 History、ST_MOC、ST_Fingerprint 任何既有结构）
+   覆盖：导入/整理作业 BS_KqDownloadJob、重算作业 BS_KqCalcJob、生物识别批次 BS_KqBioSyncLog、
+         异步导出/派生计算共用作业 BS_KqReportJob；
+         9130–9136 菜单、11 个权限码、默认配置。
+   作业状态统一：0 待执行/排队、1 执行中、2 成功、3 部分失败、4 失败、5 已取消。
+   ============================================================================ */
+
+IF OBJECT_ID(N'dbo.BS_KqDownloadJob', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_KqDownloadJob (
+        Job_ID        BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        Account_Code  VARCHAR(20)   NOT NULL,
+        Mode          VARCHAR(10)   NOT NULL,
+        Source_File   VARCHAR(200)  NULL,
+        Date_Bgn      VARCHAR(10)   NULL,
+        Date_End      VARCHAR(10)   NULL,
+        Status        TINYINT       NOT NULL DEFAULT(0),
+        Progress      INT           NOT NULL DEFAULT(0),
+        Total         INT           NOT NULL DEFAULT(0),
+        Row_Inserted  INT           NOT NULL DEFAULT(0),
+        Row_Dup       INT           NOT NULL DEFAULT(0),
+        Row_Bad       INT           NOT NULL DEFAULT(0),
+        Deleted_Rows  INT           NOT NULL DEFAULT(0),
+        Written_Rows  INT           NOT NULL DEFAULT(0),
+        Detail        NVARCHAR(MAX) NULL,
+        Operator      VARCHAR(50)   NULL,
+        Create_Time   DATETIME      NOT NULL DEFAULT(GETDATE()),
+        Finish_Time   DATETIME      NULL
+    );
+END
+GO
+IF COL_LENGTH(N'dbo.BS_KqDownloadJob', N'Heartbeat_Time') IS NULL
+    ALTER TABLE dbo.BS_KqDownloadJob ADD Heartbeat_Time DATETIME NULL;
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_BS_KqDownloadJob_Time' AND object_id=OBJECT_ID(N'dbo.BS_KqDownloadJob'))
+CREATE INDEX IX_BS_KqDownloadJob_Time ON dbo.BS_KqDownloadJob(Create_Time DESC);
+GO
+
+IF OBJECT_ID(N'dbo.BS_KqCalcJob', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_KqCalcJob (
+        Job_ID        BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        Account_Code  VARCHAR(20)   NOT NULL,
+        Date_Bgn      VARCHAR(10)   NOT NULL,
+        Date_End      VARCHAR(10)   NOT NULL,
+        Person_Count  INT           NOT NULL DEFAULT(0),
+        bAudit        BIT           NOT NULL DEFAULT(0),
+        TableSuffix   VARCHAR(20)   NOT NULL DEFAULT(''),
+        Status        TINYINT       NOT NULL DEFAULT(0),
+        Progress      INT           NOT NULL DEFAULT(0),
+        Total         INT           NOT NULL DEFAULT(0),
+        Deleted_Rows  INT           NOT NULL DEFAULT(0),
+        Inserted_Rows INT           NOT NULL DEFAULT(0),
+        FailedSlices  NVARCHAR(MAX) NULL,
+        Operator      VARCHAR(50)   NULL,
+        Create_Time   DATETIME      NOT NULL DEFAULT(GETDATE()),
+        Finish_Time   DATETIME      NULL
+    );
+END
+GO
+IF COL_LENGTH(N'dbo.BS_KqCalcJob', N'Param_Json') IS NULL
+    ALTER TABLE dbo.BS_KqCalcJob ADD Param_Json NVARCHAR(MAX) NULL;
+GO
+IF COL_LENGTH(N'dbo.BS_KqCalcJob', N'Message') IS NULL
+    ALTER TABLE dbo.BS_KqCalcJob ADD Message NVARCHAR(500) NULL;
+GO
+IF COL_LENGTH(N'dbo.BS_KqCalcJob', N'Heartbeat_Time') IS NULL
+    ALTER TABLE dbo.BS_KqCalcJob ADD Heartbeat_Time DATETIME NULL;
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_BS_KqCalcJob_Time' AND object_id=OBJECT_ID(N'dbo.BS_KqCalcJob'))
+CREATE INDEX IX_BS_KqCalcJob_Time ON dbo.BS_KqCalcJob(Create_Time DESC);
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_BS_KqCalcJob_AccountStatus' AND object_id=OBJECT_ID(N'dbo.BS_KqCalcJob'))
+CREATE INDEX IX_BS_KqCalcJob_AccountStatus ON dbo.BS_KqCalcJob(Account_Code, Status);
+GO
+
+IF OBJECT_ID(N'dbo.BS_KqBioSyncLog', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_KqBioSyncLog (
+        Log_ID        BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        MOC_No        VARCHAR(20)   NOT NULL,
+        Batch_No      VARCHAR(32)   NOT NULL,
+        Op_Type       TINYINT       NOT NULL,
+        Person_Total  INT           NOT NULL DEFAULT(0),
+        Success_Count INT           NOT NULL DEFAULT(0),
+        Fail_Count    INT           NOT NULL DEFAULT(0),
+        Start_Time    DATETIME      NOT NULL DEFAULT(GETDATE()),
+        End_Time      DATETIME      NULL,
+        Result_Detail NVARCHAR(MAX) NULL,
+        Operator      VARCHAR(50)   NULL
+    );
+END
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='UQ_BS_KqBioSyncLog_Batch' AND object_id=OBJECT_ID(N'dbo.BS_KqBioSyncLog'))
+   AND NOT EXISTS(SELECT Batch_No FROM dbo.BS_KqBioSyncLog GROUP BY Batch_No HAVING COUNT(1)>1)
+CREATE UNIQUE INDEX UQ_BS_KqBioSyncLog_Batch ON dbo.BS_KqBioSyncLog(Batch_No);
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_BS_KqBioSyncLog_Moc' AND object_id=OBJECT_ID(N'dbo.BS_KqBioSyncLog'))
+CREATE INDEX IX_BS_KqBioSyncLog_Moc ON dbo.BS_KqBioSyncLog(MOC_No, Start_Time DESC);
+GO
+
+/* 考勤数据异步导出与统计报表导出/生成月报/年报汇总共用作业表（纯 BS 表，与消费 BS_ReportJob 完全隔离） */
+IF OBJECT_ID(N'dbo.BS_KqReportJob', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_KqReportJob (
+        Job_ID        BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        Job_Type      VARCHAR(30)   NOT NULL,
+        Report_Key    VARCHAR(40)   NOT NULL,
+        Account_Code  VARCHAR(20)   NOT NULL,
+        Param_Json    NVARCHAR(MAX) NULL,
+        Status        TINYINT       NOT NULL DEFAULT(0),
+        Progress      INT           NOT NULL DEFAULT(0),
+        Total         INT           NOT NULL DEFAULT(0),
+        Row_Count     INT           NOT NULL DEFAULT(0),
+        File_Name     NVARCHAR(400) NULL,
+        File_Path     NVARCHAR(800) NULL,
+        File_Size     BIGINT        NULL,
+        Error_Msg     NVARCHAR(800) NULL,
+        Detail_Json   NVARCHAR(MAX) NULL,
+        Operator      VARCHAR(50)   NULL,
+        Create_Time   DATETIME      NOT NULL DEFAULT(GETDATE()),
+        Start_Time    DATETIME      NULL,
+        Finish_Time   DATETIME      NULL,
+        Expire_Time   DATETIME      NULL,
+        Heartbeat_Time DATETIME     NULL
+    );
+END
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_BS_KqReportJob_Time' AND object_id=OBJECT_ID(N'dbo.BS_KqReportJob'))
+CREATE INDEX IX_BS_KqReportJob_Time ON dbo.BS_KqReportJob(Create_Time DESC);
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_BS_KqReportJob_Key_Account' AND object_id=OBJECT_ID(N'dbo.BS_KqReportJob'))
+CREATE INDEX IX_BS_KqReportJob_Key_Account ON dbo.BS_KqReportJob(Job_Type, Report_Key, Account_Code, Status);
+GO
+
+/* 考勤数据菜单：9130（分组，父级 9100 考勤管理）→ 9131–9136 六个页面（避免与 9110–9116、9120–9123 冲突） */
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9130)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9130,'BS','BS_9130',N'考勤数据',9100,1,NULL,2);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9131)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9131,'BS','BS_913101',N'考勤数据导入与整理',9130,1,'/attendance/download',1);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9132)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9132,'BS','BS_913102',N'原始刷卡数据',9130,1,'/attendance/raw',2);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9133)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9133,'BS','BS_913103',N'外进外出数据',9130,1,'/attendance/out',3);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9134)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9134,'BS','BS_913104',N'每日考勤',9130,1,'/attendance/daily',4);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9135)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9135,'BS','BS_913105',N'历史考勤',9130,1,'/attendance/history',5);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9136)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9136,'BS','BS_913106',N'生物识别考勤机管理',9130,1,'/attendance/biometric',6);
+GO
+
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9131)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9131,'BS_913101','012');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9132)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9132,'BS_913102','0');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9133)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9133,'BS_913103','0');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9134)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9134,'BS_913104','01');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9135)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9135,'BS_913105','0');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9136)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9136,'BS_913106','012');
+GO
+
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9131 AND Right_ID='0')
+BEGIN
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9131,'0','attendance:download:view',NULL,N'BS考勤数据：查看导入与整理');
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9131,'1','attendance:download:import',NULL,N'BS考勤数据：文件导入与设备回读记录');
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9131,'2','attendance:download:deal',NULL,N'BS考勤数据：整理考勤数据（重建刷卡串与进出串）');
+UPDATE dbo.BS_SysConfig SET Config_Value=CONVERT(VARCHAR(20),(CASE WHEN ISNUMERIC(Config_Value)=1 THEN CONVERT(INT,Config_Value) ELSE 1 END)+1) WHERE Config_Key='Permission.Version';
+END
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9132 AND Right_ID='0')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9132,'0','attendance:raw:view',NULL,N'BS考勤数据：查看原始刷卡数据');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9133 AND Right_ID='0')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9133,'0','attendance:out:view',NULL,N'BS考勤数据：查看外进外出数据');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9134 AND Right_ID='0')
+BEGIN
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9134,'0','attendance:daily:view',NULL,N'BS考勤数据：查看每日考勤');
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9134,'1','attendance:daily:calc',NULL,N'BS考勤数据：发起每日考勤重算');
+UPDATE dbo.BS_SysConfig SET Config_Value=CONVERT(VARCHAR(20),(CASE WHEN ISNUMERIC(Config_Value)=1 THEN CONVERT(INT,Config_Value) ELSE 1 END)+1) WHERE Config_Key='Permission.Version';
+END
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9135 AND Right_ID='0')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9135,'0','attendance:history:view',NULL,N'BS考勤数据：查看历史考勤');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9136 AND Right_ID='0')
+BEGIN
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9136,'0','attendance:biometric:view',NULL,N'BS考勤数据：查看生物识别考勤机');
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9136,'1','attendance:biometric:sync',NULL,N'BS考勤数据：生物识别机下发人员与模板');
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9136,'2','attendance:biometric:delete',NULL,N'BS考勤数据：从生物识别设备删除人员');
+UPDATE dbo.BS_SysConfig SET Config_Value=CONVERT(VARCHAR(20),(CASE WHEN ISNUMERIC(Config_Value)=1 THEN CONVERT(INT,Config_Value) ELSE 1 END)+1) WHERE Config_Key='Permission.Version';
+END
+GO
+
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Data.CalcBatchSize')
+INSERT INTO dbo.BS_SysConfig(Config_Key, Config_Value, Remark) VALUES('Kq.Data.CalcBatchSize','200',N'考勤每日重算每片人数上限');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Data.DealMaxDays')
+INSERT INTO dbo.BS_SysConfig(Config_Key, Config_Value, Remark) VALUES('Kq.Data.DealMaxDays','31',N'考勤数据单次整理最大天数');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Data.CalcMaxDaysAll')
+INSERT INTO dbo.BS_SysConfig(Config_Key, Config_Value, Remark) VALUES('Kq.Data.CalcMaxDaysAll','31',N'全部人员重算最大天数');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Data.CalcMaxDaysOther')
+INSERT INTO dbo.BS_SysConfig(Config_Key, Config_Value, Remark) VALUES('Kq.Data.CalcMaxDaysOther','92',N'单人/部分人员重算最大天数');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Bio.DefaultCapacity')
+INSERT INTO dbo.BS_SysConfig(Config_Key, Config_Value, Remark) VALUES('Kq.Bio.DefaultCapacity','5000',N'生物识别考勤机默认容量');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Bio.ReadbackTimeoutSec')
+INSERT INTO dbo.BS_SysConfig(Config_Key, Config_Value, Remark) VALUES('Kq.Bio.ReadbackTimeoutSec','180',N'生物识别机手动回读超时秒数');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Data.ExportMaxRows')
+INSERT INTO dbo.BS_SysConfig(Config_Key, Config_Value, Remark) VALUES('Kq.Data.ExportMaxRows','200000',N'考勤数据单次导出最大行数');
+GO
+
+/* ============================================================================
+   29. 考勤管理-统计报表（只增不删；报表主表 KQ_Daily/KQ_Monthly/KQ_Yearly/KQ_ModifyMonthly 零改动）
+   说明：既有 BS_ReportSnapshot/BS_ReportJob 为消费报表专用结构，本册新建考勤独立的
+         BS_KqReportSnapshot 与 BS_KqMonthlyEditLog（导出/派生作业复用第28节 BS_KqReportJob）。
+         9120–9123 菜单、8 个权限码、3 个配置默认值。
+   ============================================================================ */
+
+IF OBJECT_ID(N'dbo.BS_KqMonthlyEditLog', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_KqMonthlyEditLog(
+        ID_KEY       bigint IDENTITY(1,1) NOT NULL,
+        Person_ID    int          NOT NULL,
+        Account_Code varchar(20)  NOT NULL,
+        Action       tinyint      NOT NULL,
+        Column_Name  varchar(40)  NULL,
+        Old_Value    float        NULL,
+        New_Value    float        NULL,
+        Batch_ID     bigint       NULL,
+        Operator     varchar(20)  NULL,
+        Op_Time      datetime     NOT NULL CONSTRAINT DF_BS_KqMonthlyEditLog_Time DEFAULT(GETDATE()),
+        Remark       varchar(200) NULL,
+        CONSTRAINT PK_BS_KqMonthlyEditLog PRIMARY KEY CLUSTERED (ID_KEY)
+    );
+END
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_BS_KqMonthlyEditLog_Person' AND object_id=OBJECT_ID(N'dbo.BS_KqMonthlyEditLog'))
+CREATE INDEX IX_BS_KqMonthlyEditLog_Person ON dbo.BS_KqMonthlyEditLog(Person_ID, Account_Code, Op_Time DESC);
+GO
+
+IF OBJECT_ID(N'dbo.BS_KqReportSnapshot', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_KqReportSnapshot(
+        Snapshot_ID    bigint IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        Report_Type    varchar(20)   NOT NULL,
+        Account_Code   varchar(20)   NOT NULL,
+        Accounts_Json  nvarchar(500) NULL,
+        Condition_Json nvarchar(max) NULL,
+        Schema_Version varchar(20)   NOT NULL DEFAULT('kq-report-1.0'),
+        Row_Count      int           NOT NULL DEFAULT(0),
+        Checksum       varchar(64)   NULL,
+        File_Name      nvarchar(400) NULL,
+        File_Path      nvarchar(800) NULL,
+        Operator       varchar(50)   NULL,
+        Create_Time    datetime      NOT NULL DEFAULT(GETDATE()),
+        Remark         nvarchar(300) NULL
+    );
+END
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_BS_KqReportSnapshot_Type_Time' AND object_id=OBJECT_ID(N'dbo.BS_KqReportSnapshot'))
+CREATE INDEX IX_BS_KqReportSnapshot_Type_Time ON dbo.BS_KqReportSnapshot(Report_Type, Create_Time DESC);
+GO
+
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9120)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9120,'BS','BS_9120',N'统计报表',9100,1,NULL,4);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9121)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9121,'BS','BS_912001',N'考勤日报表',9120,1,'/attendance/report/daily',1);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9122)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9122,'BS','BS_912002',N'考勤月报表',9120,1,'/attendance/report/month',2);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9123)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9123,'BS','BS_912003',N'考勤年报表',9120,1,'/attendance/report/year',3);
+GO
+
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9121)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9121,'BS_912001','012');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9122)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9122,'BS_912002','012');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9123)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9123,'BS_912003','01');
+GO
+
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9121 AND Right_ID='0')
+BEGIN
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9121,'0','attendance:report:daily',NULL,N'BS统计报表：查看考勤日报表');
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9121,'1','attendance:report:export',NULL,N'BS统计报表：导出报表');
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9121,'2','attendance:report:snapshot',NULL,N'BS统计报表：生成报表快照');
+UPDATE dbo.BS_SysConfig SET Config_Value=CONVERT(VARCHAR(20),(CASE WHEN ISNUMERIC(Config_Value)=1 THEN CONVERT(INT,Config_Value) ELSE 1 END)+1) WHERE Config_Key='Permission.Version';
+END
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9122 AND Right_ID='0')
+BEGIN
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9122,'0','attendance:report:month',NULL,N'BS统计报表：查看考勤月报表');
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9122,'1','attendance:report:month:adjust',NULL,N'BS统计报表：月报修正（留痕）');
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9122,'2','attendance:report:month:calc',NULL,N'BS统计报表：生成月报并更新 LastMonthlyDate');
+UPDATE dbo.BS_SysConfig SET Config_Value=CONVERT(VARCHAR(20),(CASE WHEN ISNUMERIC(Config_Value)=1 THEN CONVERT(INT,Config_Value) ELSE 1 END)+1) WHERE Config_Key='Permission.Version';
+END
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9123 AND Right_ID='0')
+BEGIN
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9123,'0','attendance:report:year',NULL,N'BS统计报表：查看考勤年报表');
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9123,'1','attendance:report:year:total',NULL,N'BS统计报表：按账套集合汇总年表');
+UPDATE dbo.BS_SysConfig SET Config_Value=CONVERT(VARCHAR(20),(CASE WHEN ISNUMERIC(Config_Value)=1 THEN CONVERT(INT,Config_Value) ELSE 1 END)+1) WHERE Config_Key='Permission.Version';
+END
+GO
+
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Report.ExportSyncLimit')
+INSERT INTO dbo.BS_SysConfig(Config_Key, Config_Value, Remark) VALUES('Kq.Report.ExportSyncLimit','5000',N'报表同步导出阈值（超过转异步作业）');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Report.SnapshotKeep')
+INSERT INTO dbo.BS_SysConfig(Config_Key, Config_Value, Remark) VALUES('Kq.Report.SnapshotKeep','20',N'报表快照保留次数（超出仅删文件保留元数据）');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Monthly.CustomNames')
+INSERT INTO dbo.BS_SysConfig(Config_Key, Config_Value, Remark) VALUES('Kq.Monthly.CustomNames',N'["记号A上班次数","记号B上班次数","记号C上班次数","记号D上班次数","记号E上班次数","记号F上班次数","记号G上班次数","记号H上班次数","记号I上班次数","记号J上班次数","记号K上班次数","记号L上班次数"]',N'月报记号 A-L 上班次数列显示名称（JSON 数组，空项显示记号X上班次数）');
+GO
+
+SET QUOTED_IDENTIFIER ON;
+SET ANSI_NULLS ON;
+GO
+
+/* ============================================================================
+   28. 考勤管理-考勤数据（只增不删；均可重复执行，不修改 KQ_Download/KQ_BrushCard/
+       KQ_InOutData/KQ_Daily 及 History、ST_MOC、ST_Fingerprint 任何既有结构）
+   覆盖：导入/整理作业 BS_KqDownloadJob、重算作业 BS_KqCalcJob、生物识别批次 BS_KqBioSyncLog、
+         异步导出/派生计算共用作业 BS_KqReportJob；
+         9130–9136 菜单、11 个权限码、默认配置。
+   作业状态统一：0 待执行/排队、1 执行中、2 成功、3 部分失败、4 失败、5 已取消。
+   ============================================================================ */
+
+IF OBJECT_ID(N'dbo.BS_KqDownloadJob', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_KqDownloadJob (
+        Job_ID        BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        Account_Code  VARCHAR(20)   NOT NULL,
+        Mode          VARCHAR(10)   NOT NULL,
+        Source_File   VARCHAR(200)  NULL,
+        Date_Bgn      VARCHAR(10)   NULL,
+        Date_End      VARCHAR(10)   NULL,
+        Status        TINYINT       NOT NULL DEFAULT(0),
+        Progress      INT           NOT NULL DEFAULT(0),
+        Total         INT           NOT NULL DEFAULT(0),
+        Row_Inserted  INT           NOT NULL DEFAULT(0),
+        Row_Dup       INT           NOT NULL DEFAULT(0),
+        Row_Bad       INT           NOT NULL DEFAULT(0),
+        Deleted_Rows  INT           NOT NULL DEFAULT(0),
+        Written_Rows  INT           NOT NULL DEFAULT(0),
+        Detail        NVARCHAR(MAX) NULL,
+        Operator      VARCHAR(50)   NULL,
+        Create_Time   DATETIME      NOT NULL DEFAULT(GETDATE()),
+        Finish_Time   DATETIME      NULL
+    );
+END
+GO
+IF COL_LENGTH(N'dbo.BS_KqDownloadJob', N'Heartbeat_Time') IS NULL
+    ALTER TABLE dbo.BS_KqDownloadJob ADD Heartbeat_Time DATETIME NULL;
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_BS_KqDownloadJob_Time' AND object_id=OBJECT_ID(N'dbo.BS_KqDownloadJob'))
+CREATE INDEX IX_BS_KqDownloadJob_Time ON dbo.BS_KqDownloadJob(Create_Time DESC);
+GO
+
+IF OBJECT_ID(N'dbo.BS_KqCalcJob', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_KqCalcJob (
+        Job_ID        BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        Account_Code  VARCHAR(20)   NOT NULL,
+        Date_Bgn      VARCHAR(10)   NOT NULL,
+        Date_End      VARCHAR(10)   NOT NULL,
+        Person_Count  INT           NOT NULL DEFAULT(0),
+        bAudit        BIT           NOT NULL DEFAULT(0),
+        TableSuffix   VARCHAR(20)   NOT NULL DEFAULT(''),
+        Status        TINYINT       NOT NULL DEFAULT(0),
+        Progress      INT           NOT NULL DEFAULT(0),
+        Total         INT           NOT NULL DEFAULT(0),
+        Deleted_Rows  INT           NOT NULL DEFAULT(0),
+        Inserted_Rows INT           NOT NULL DEFAULT(0),
+        FailedSlices  NVARCHAR(MAX) NULL,
+        Operator      VARCHAR(50)   NULL,
+        Create_Time   DATETIME      NOT NULL DEFAULT(GETDATE()),
+        Finish_Time   DATETIME      NULL
+    );
+END
+GO
+IF COL_LENGTH(N'dbo.BS_KqCalcJob', N'Param_Json') IS NULL
+    ALTER TABLE dbo.BS_KqCalcJob ADD Param_Json NVARCHAR(MAX) NULL;
+GO
+IF COL_LENGTH(N'dbo.BS_KqCalcJob', N'Message') IS NULL
+    ALTER TABLE dbo.BS_KqCalcJob ADD Message NVARCHAR(500) NULL;
+GO
+IF COL_LENGTH(N'dbo.BS_KqCalcJob', N'Heartbeat_Time') IS NULL
+    ALTER TABLE dbo.BS_KqCalcJob ADD Heartbeat_Time DATETIME NULL;
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_BS_KqCalcJob_Time' AND object_id=OBJECT_ID(N'dbo.BS_KqCalcJob'))
+CREATE INDEX IX_BS_KqCalcJob_Time ON dbo.BS_KqCalcJob(Create_Time DESC);
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_BS_KqCalcJob_AccountStatus' AND object_id=OBJECT_ID(N'dbo.BS_KqCalcJob'))
+CREATE INDEX IX_BS_KqCalcJob_AccountStatus ON dbo.BS_KqCalcJob(Account_Code, Status);
+GO
+
+IF OBJECT_ID(N'dbo.BS_KqBioSyncLog', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_KqBioSyncLog (
+        Log_ID        BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        MOC_No        VARCHAR(20)   NOT NULL,
+        Batch_No      VARCHAR(32)   NOT NULL,
+        Op_Type       TINYINT       NOT NULL,
+        Person_Total  INT           NOT NULL DEFAULT(0),
+        Success_Count INT           NOT NULL DEFAULT(0),
+        Fail_Count    INT           NOT NULL DEFAULT(0),
+        Start_Time    DATETIME      NOT NULL DEFAULT(GETDATE()),
+        End_Time      DATETIME      NULL,
+        Result_Detail NVARCHAR(MAX) NULL,
+        Operator      VARCHAR(50)   NULL
+    );
+END
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='UQ_BS_KqBioSyncLog_Batch' AND object_id=OBJECT_ID(N'dbo.BS_KqBioSyncLog'))
+   AND NOT EXISTS(SELECT Batch_No FROM dbo.BS_KqBioSyncLog GROUP BY Batch_No HAVING COUNT(1)>1)
+CREATE UNIQUE INDEX UQ_BS_KqBioSyncLog_Batch ON dbo.BS_KqBioSyncLog(Batch_No);
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_BS_KqBioSyncLog_Moc' AND object_id=OBJECT_ID(N'dbo.BS_KqBioSyncLog'))
+CREATE INDEX IX_BS_KqBioSyncLog_Moc ON dbo.BS_KqBioSyncLog(MOC_No, Start_Time DESC);
+GO
+
+/* 考勤数据异步导出与统计报表导出/生成月报/年报汇总共用作业表（纯 BS 表，与消费 BS_ReportJob 完全隔离） */
+IF OBJECT_ID(N'dbo.BS_KqReportJob', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_KqReportJob (
+        Job_ID        BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        Job_Type      VARCHAR(30)   NOT NULL,
+        Report_Key    VARCHAR(40)   NOT NULL,
+        Account_Code  VARCHAR(20)   NOT NULL,
+        Param_Json    NVARCHAR(MAX) NULL,
+        Status        TINYINT       NOT NULL DEFAULT(0),
+        Progress      INT           NOT NULL DEFAULT(0),
+        Total         INT           NOT NULL DEFAULT(0),
+        Row_Count     INT           NOT NULL DEFAULT(0),
+        File_Name     NVARCHAR(400) NULL,
+        File_Path     NVARCHAR(800) NULL,
+        File_Size     BIGINT        NULL,
+        Error_Msg     NVARCHAR(800) NULL,
+        Detail_Json   NVARCHAR(MAX) NULL,
+        Operator      VARCHAR(50)   NULL,
+        Create_Time   DATETIME      NOT NULL DEFAULT(GETDATE()),
+        Start_Time    DATETIME      NULL,
+        Finish_Time   DATETIME      NULL,
+        Expire_Time   DATETIME      NULL,
+        Heartbeat_Time DATETIME     NULL
+    );
+END
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_BS_KqReportJob_Time' AND object_id=OBJECT_ID(N'dbo.BS_KqReportJob'))
+CREATE INDEX IX_BS_KqReportJob_Time ON dbo.BS_KqReportJob(Create_Time DESC);
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_BS_KqReportJob_Key_Account' AND object_id=OBJECT_ID(N'dbo.BS_KqReportJob'))
+CREATE INDEX IX_BS_KqReportJob_Key_Account ON dbo.BS_KqReportJob(Job_Type, Report_Key, Account_Code, Status);
+GO
+
+/* 考勤数据菜单：9130（分组，父级 9100 考勤管理）→ 9131–9136 六个页面（避免与 9110–9116、9120–9123 冲突）
+   注意：ST_MenuInfo 触发器 st_tg_ManageRight 会自动写一行 ST_RightInfo(Right_Values='0')，因此权限位统一用 UPDATE/INSERT 兜底 */
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9130)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9130,'BS','BS_9130',N'考勤数据',9100,1,NULL,2);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9131)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9131,'BS','BS_913101',N'考勤数据导入与整理',9130,1,'/attendance/download',1);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9132)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9132,'BS','BS_913102',N'原始刷卡数据',9130,1,'/attendance/raw',2);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9133)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9133,'BS','BS_913103',N'外进外出数据',9130,1,'/attendance/out',3);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9134)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9134,'BS','BS_913104',N'每日考勤',9130,1,'/attendance/daily',4);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9135)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9135,'BS','BS_913105',N'历史考勤',9130,1,'/attendance/history',5);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9136)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9136,'BS','BS_913106',N'生物识别考勤机管理',9130,1,'/attendance/biometric',6);
+GO
+
+IF EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9131) AND NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9131)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9131,'BS_913101','0');
+UPDATE dbo.ST_RightInfo SET Form_Name='BS_913101', Right_Values='012' WHERE Menu_ID=9131;
+IF EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9132) AND NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9132)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9132,'BS_913102','0');
+UPDATE dbo.ST_RightInfo SET Form_Name='BS_913102', Right_Values='0' WHERE Menu_ID=9132;
+IF EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9133) AND NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9133)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9133,'BS_913103','0');
+UPDATE dbo.ST_RightInfo SET Form_Name='BS_913103', Right_Values='0' WHERE Menu_ID=9133;
+IF EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9134) AND NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9134)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9134,'BS_913104','0');
+UPDATE dbo.ST_RightInfo SET Form_Name='BS_913104', Right_Values='01' WHERE Menu_ID=9134;
+IF EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9135) AND NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9135)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9135,'BS_913105','0');
+UPDATE dbo.ST_RightInfo SET Form_Name='BS_913105', Right_Values='0' WHERE Menu_ID=9135;
+IF EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9136) AND NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9136)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9136,'BS_913106','0');
+UPDATE dbo.ST_RightInfo SET Form_Name='BS_913106', Right_Values='012' WHERE Menu_ID=9136;
+GO
+
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightValue WHERE Form_Name='BS_913101' AND Right_ID=1) INSERT INTO dbo.ST_RightValue(Right_ID,Form_Name,Right_Name) VALUES(1,'BS_913101',N'文件导入/回读');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightValue WHERE Form_Name='BS_913101' AND Right_ID=2) INSERT INTO dbo.ST_RightValue(Right_ID,Form_Name,Right_Name) VALUES(2,'BS_913101',N'整理重建');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightValue WHERE Form_Name='BS_913104' AND Right_ID=1) INSERT INTO dbo.ST_RightValue(Right_ID,Form_Name,Right_Name) VALUES(1,'BS_913104',N'重算每日考勤');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightValue WHERE Form_Name='BS_913106' AND Right_ID=1) INSERT INTO dbo.ST_RightValue(Right_ID,Form_Name,Right_Name) VALUES(1,'BS_913106',N'下发名单模板');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightValue WHERE Form_Name='BS_913106' AND Right_ID=2) INSERT INTO dbo.ST_RightValue(Right_ID,Form_Name,Right_Name) VALUES(2,'BS_913106',N'删除设备人员');
+UPDATE dbo.ST_RoleRight SET Right_Values='012' WHERE Role_No='Administrators' AND Menu_ID IN (9131,9136) AND ISNULL(Right_Values,'') NOT LIKE '%1%';
+UPDATE dbo.ST_RoleRight SET Right_Values='01' WHERE Role_No='Administrators' AND Menu_ID=9134 AND ISNULL(Right_Values,'') NOT LIKE '%1%';
+GO
+
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9131 AND Right_ID='0')
+BEGIN
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9131,'0','attendance:download:view',NULL,N'BS考勤数据：查看导入与整理');
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9131,'1','attendance:download:import',NULL,N'BS考勤数据：文件导入与设备回读记录');
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9131,'2','attendance:download:deal',NULL,N'BS考勤数据：整理考勤数据（重建刷卡串与进出串）');
+UPDATE dbo.BS_SysConfig SET Config_Value=CONVERT(VARCHAR(20),(CASE WHEN ISNUMERIC(Config_Value)=1 THEN CONVERT(INT,Config_Value) ELSE 1 END)+1) WHERE Config_Key='Permission.Version';
+END
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9132 AND Right_ID='0')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9132,'0','attendance:raw:view',NULL,N'BS考勤数据：查看原始刷卡数据');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9133 AND Right_ID='0')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9133,'0','attendance:out:view',NULL,N'BS考勤数据：查看外进外出数据');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9134 AND Right_ID='0')
+BEGIN
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9134,'0','attendance:daily:view',NULL,N'BS考勤数据：查看每日考勤');
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9134,'1','attendance:daily:calc',NULL,N'BS考勤数据：发起每日考勤重算');
+UPDATE dbo.BS_SysConfig SET Config_Value=CONVERT(VARCHAR(20),(CASE WHEN ISNUMERIC(Config_Value)=1 THEN CONVERT(INT,Config_Value) ELSE 1 END)+1) WHERE Config_Key='Permission.Version';
+END
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9135 AND Right_ID='0')
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9135,'0','attendance:history:view',NULL,N'BS考勤数据：查看历史考勤');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9136 AND Right_ID='0')
+BEGIN
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9136,'0','attendance:biometric:view',NULL,N'BS考勤数据：查看生物识别考勤机');
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9136,'1','attendance:biometric:sync',NULL,N'BS考勤数据：生物识别机下发人员与模板');
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9136,'2','attendance:biometric:delete',NULL,N'BS考勤数据：从生物识别设备删除人员');
+UPDATE dbo.BS_SysConfig SET Config_Value=CONVERT(VARCHAR(20),(CASE WHEN ISNUMERIC(Config_Value)=1 THEN CONVERT(INT,Config_Value) ELSE 1 END)+1) WHERE Config_Key='Permission.Version';
+END
+GO
+
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Data.CalcBatchSize')
+INSERT INTO dbo.BS_SysConfig(Config_Key, Config_Value, Remark) VALUES('Kq.Data.CalcBatchSize','200',N'考勤每日重算每片人数上限');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Data.DealMaxDays')
+INSERT INTO dbo.BS_SysConfig(Config_Key, Config_Value, Remark) VALUES('Kq.Data.DealMaxDays','31',N'考勤数据单次整理最大天数');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Data.CalcMaxDaysAll')
+INSERT INTO dbo.BS_SysConfig(Config_Key, Config_Value, Remark) VALUES('Kq.Data.CalcMaxDaysAll','31',N'全部人员重算最大天数');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Data.CalcMaxDaysOther')
+INSERT INTO dbo.BS_SysConfig(Config_Key, Config_Value, Remark) VALUES('Kq.Data.CalcMaxDaysOther','92',N'单人/部分人员重算最大天数');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Bio.DefaultCapacity')
+INSERT INTO dbo.BS_SysConfig(Config_Key, Config_Value, Remark) VALUES('Kq.Bio.DefaultCapacity','5000',N'生物识别考勤机默认容量');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Bio.ReadbackTimeoutSec')
+INSERT INTO dbo.BS_SysConfig(Config_Key, Config_Value, Remark) VALUES('Kq.Bio.ReadbackTimeoutSec','180',N'生物识别机手动回读超时秒数');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Data.ExportMaxRows')
+INSERT INTO dbo.BS_SysConfig(Config_Key, Config_Value, Remark) VALUES('Kq.Data.ExportMaxRows','200000',N'考勤数据单次导出最大行数');
+GO
+
+/* ============================================================================
+   29. 考勤管理-统计报表（只增不删；报表主表 KQ_Daily/KQ_Monthly/KQ_Yearly/KQ_ModifyMonthly 零改动）
+   说明：既有 BS_ReportSnapshot/BS_ReportJob 为消费报表专用结构，本册新建考勤独立的
+         BS_KqReportSnapshot 与 BS_KqMonthlyEditLog（导出/派生作业复用第28节 BS_KqReportJob）。
+         9120–9123 菜单、8 个权限码、3 个配置默认值。
+   ============================================================================ */
+
+IF OBJECT_ID(N'dbo.BS_KqMonthlyEditLog', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_KqMonthlyEditLog(
+        ID_KEY       bigint IDENTITY(1,1) NOT NULL,
+        Person_ID    int          NOT NULL,
+        Account_Code varchar(20)  NOT NULL,
+        Action       tinyint      NOT NULL,
+        Column_Name  varchar(40)  NULL,
+        Old_Value    float        NULL,
+        New_Value    float        NULL,
+        Batch_ID     bigint       NULL,
+        Operator     varchar(20)  NULL,
+        Op_Time      datetime     NOT NULL CONSTRAINT DF_BS_KqMonthlyEditLog_Time DEFAULT(GETDATE()),
+        Remark       varchar(200) NULL,
+        CONSTRAINT PK_BS_KqMonthlyEditLog PRIMARY KEY CLUSTERED (ID_KEY)
+    );
+END
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_BS_KqMonthlyEditLog_Person' AND object_id=OBJECT_ID(N'dbo.BS_KqMonthlyEditLog'))
+CREATE INDEX IX_BS_KqMonthlyEditLog_Person ON dbo.BS_KqMonthlyEditLog(Person_ID, Account_Code, Op_Time DESC);
+GO
+
+IF OBJECT_ID(N'dbo.BS_KqReportSnapshot', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.BS_KqReportSnapshot(
+        Snapshot_ID    bigint IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        Report_Type    varchar(20)   NOT NULL,
+        Account_Code   varchar(20)   NOT NULL,
+        Accounts_Json  nvarchar(500) NULL,
+        Condition_Json nvarchar(max) NULL,
+        Schema_Version varchar(20)   NOT NULL DEFAULT('kq-report-1.0'),
+        Row_Count      int           NOT NULL DEFAULT(0),
+        Checksum       varchar(64)   NULL,
+        File_Name      nvarchar(400) NULL,
+        File_Path      nvarchar(800) NULL,
+        Operator       varchar(50)   NULL,
+        Create_Time    datetime      NOT NULL DEFAULT(GETDATE()),
+        Remark         nvarchar(300) NULL
+    );
+END
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_BS_KqReportSnapshot_Type_Time' AND object_id=OBJECT_ID(N'dbo.BS_KqReportSnapshot'))
+CREATE INDEX IX_BS_KqReportSnapshot_Type_Time ON dbo.BS_KqReportSnapshot(Report_Type, Create_Time DESC);
+GO
+
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9120)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9120,'BS','BS_9120',N'统计报表',9100,1,NULL,4);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9121)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9121,'BS','BS_912001',N'考勤日报表',9120,1,'/attendance/report/daily',1);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9122)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9122,'BS','BS_912002',N'考勤月报表',9120,1,'/attendance/report/month',2);
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9123)
+INSERT INTO dbo.ST_MenuInfo(Menu_ID,System_No,Menu_No,Menu_Name,Para_ID,Call_Mode,Form_Name,Menu_Index)
+VALUES(9123,'BS','BS_912003',N'考勤年报表',9120,1,'/attendance/report/year',3);
+GO
+
+IF EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9121) AND NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9121)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9121,'BS_912001','0');
+UPDATE dbo.ST_RightInfo SET Form_Name='BS_912001', Right_Values='012' WHERE Menu_ID=9121;
+IF EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9122) AND NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9122)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9122,'BS_912002','0');
+UPDATE dbo.ST_RightInfo SET Form_Name='BS_912002', Right_Values='012' WHERE Menu_ID=9122;
+IF EXISTS(SELECT 1 FROM dbo.ST_MenuInfo WHERE Menu_ID=9123) AND NOT EXISTS(SELECT 1 FROM dbo.ST_RightInfo WHERE Menu_ID=9123)
+INSERT INTO dbo.ST_RightInfo(Menu_ID,Form_Name,Right_Values) VALUES(9123,'BS_912003','0');
+UPDATE dbo.ST_RightInfo SET Form_Name='BS_912003', Right_Values='01' WHERE Menu_ID=9123;
+GO
+
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightValue WHERE Form_Name='BS_912001' AND Right_ID=1) INSERT INTO dbo.ST_RightValue(Right_ID,Form_Name,Right_Name) VALUES(1,'BS_912001',N'导出报表');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightValue WHERE Form_Name='BS_912001' AND Right_ID=2) INSERT INTO dbo.ST_RightValue(Right_ID,Form_Name,Right_Name) VALUES(2,'BS_912001',N'生成快照');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightValue WHERE Form_Name='BS_912002' AND Right_ID=1) INSERT INTO dbo.ST_RightValue(Right_ID,Form_Name,Right_Name) VALUES(1,'BS_912002',N'月报修正');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightValue WHERE Form_Name='BS_912002' AND Right_ID=2) INSERT INTO dbo.ST_RightValue(Right_ID,Form_Name,Right_Name) VALUES(2,'BS_912002',N'生成月报');
+IF NOT EXISTS(SELECT 1 FROM dbo.ST_RightValue WHERE Form_Name='BS_912003' AND Right_ID=1) INSERT INTO dbo.ST_RightValue(Right_ID,Form_Name,Right_Name) VALUES(1,'BS_912003',N'年报汇总');
+UPDATE dbo.ST_RoleRight SET Right_Values='012' WHERE Role_No='Administrators' AND Menu_ID IN (9121,9122) AND ISNULL(Right_Values,'') NOT LIKE '%2%';
+UPDATE dbo.ST_RoleRight SET Right_Values='01' WHERE Role_No='Administrators' AND Menu_ID=9123 AND ISNULL(Right_Values,'') NOT LIKE '%1%';
+GO
+
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9121 AND Right_ID='0')
+BEGIN
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9121,'0','attendance:report:daily',NULL,N'BS统计报表：查看考勤日报表');
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9121,'1','attendance:report:export',NULL,N'BS统计报表：导出报表');
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9121,'2','attendance:report:snapshot',NULL,N'BS统计报表：生成报表快照');
+UPDATE dbo.BS_SysConfig SET Config_Value=CONVERT(VARCHAR(20),(CASE WHEN ISNUMERIC(Config_Value)=1 THEN CONVERT(INT,Config_Value) ELSE 1 END)+1) WHERE Config_Key='Permission.Version';
+END
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9122 AND Right_ID='0')
+BEGIN
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9122,'0','attendance:report:month',NULL,N'BS统计报表：查看考勤月报表');
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9122,'1','attendance:report:month:adjust',NULL,N'BS统计报表：月报修正（留痕）');
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9122,'2','attendance:report:month:calc',NULL,N'BS统计报表：生成月报并更新 LastMonthlyDate');
+UPDATE dbo.BS_SysConfig SET Config_Value=CONVERT(VARCHAR(20),(CASE WHEN ISNUMERIC(Config_Value)=1 THEN CONVERT(INT,Config_Value) ELSE 1 END)+1) WHERE Config_Key='Permission.Version';
+END
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_RightCodeMap WHERE Menu_ID=9123 AND Right_ID='0')
+BEGIN
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9123,'0','attendance:report:year',NULL,N'BS统计报表：查看考勤年报表');
+INSERT INTO dbo.BS_RightCodeMap(Menu_ID,Right_ID,Permission_Code,Api_Route,Remark) VALUES(9123,'1','attendance:report:year:total',NULL,N'BS统计报表：按账套集合汇总年表');
+UPDATE dbo.BS_SysConfig SET Config_Value=CONVERT(VARCHAR(20),(CASE WHEN ISNUMERIC(Config_Value)=1 THEN CONVERT(INT,Config_Value) ELSE 1 END)+1) WHERE Config_Key='Permission.Version';
+END
+GO
+
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Report.ExportSyncLimit')
+INSERT INTO dbo.BS_SysConfig(Config_Key, Config_Value, Remark) VALUES('Kq.Report.ExportSyncLimit','5000',N'报表同步导出阈值（超过转异步作业）');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Report.SnapshotKeep')
+INSERT INTO dbo.BS_SysConfig(Config_Key, Config_Value, Remark) VALUES('Kq.Report.SnapshotKeep','20',N'报表快照保留次数（超出仅删文件保留元数据）');
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='Kq.Monthly.CustomNames')
+INSERT INTO dbo.BS_SysConfig(Config_Key, Config_Value, Remark) VALUES('Kq.Monthly.CustomNames',N'["记号A上班次数","记号B上班次数","记号C上班次数","记号D上班次数","记号E上班次数","记号F上班次数","记号G上班次数","记号H上班次数","记号I上班次数","记号J上班次数","记号K上班次数","记号L上班次数"]',N'月报记号 A-L 上班次数列显示名称（JSON 数组，空项显示记号X上班次数）');
+GO
+
+GO
+
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_SysConfig WHERE Config_Key='KQ.ImportFormat')
+INSERT INTO dbo.BS_SysConfig(Config_Key, Config_Value, Remark) VALUES('KQ.ImportFormat',N'{"mode":"standard","c":"0000000000","t":"HH:MM","d":"YYYYMMDD","j":"00","f":"1/2","selfFormat":"CTDJF","delimiter":",","colCard":1,"colDate":2,"colTime":3,"colDateTime":0,"colMoc":4,"colFlag":0,"defaultMoc":"1","headerSkip":-1,"matchBy":"card","fMode":"ignore","fOn":1,"fOff":2}',N'考勤文件导入默认格式（JSON，存 BS_SysConfig，不写入考勤机 CONFIG）');
+GO
+
+/* 考勤月报账期起始日（方案 A）：1=自然月，25=上月25日~本月24日；只新增参数，不改 CS 表结构 */
+IF NOT EXISTS(SELECT 1 FROM dbo.BS_KqParamMeta WHERE Param_Code=N'MonthStartDay')
+INSERT INTO dbo.BS_KqParamMeta(Param_Code,Display_Name,Param_Group,Value_Type,Min_Value,Max_Value,Options,Default_Value,Is_Visible,Is_Readonly,Sort_No,Help_Text) VALUES(N'MonthStartDay',N'月报账期起始日',N'system',1,1,28,NULL,N'1',1,0,72,N'考勤月报每个账期的起始日（1~28）：1=自然月；25=上月25日至本月24日。账期标签按结束月命名；修改后需按新口径重新生成月报。');
+IF NOT EXISTS(SELECT 1 FROM dbo.KQ_SysParam WHERE Param_Code='MonthStartDay')
+INSERT INTO dbo.KQ_SysParam(Param_Code,Param_Name,Param_Value) VALUES('MonthStartDay',N'月报账期起始日','1');
+GO

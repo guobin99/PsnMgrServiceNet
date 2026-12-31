@@ -40,3 +40,6 @@ Thumbs.db
 *.bak_*
 *.tmp_*
 .tmp_*
+
+# 考勤导出/快照等运行时文件
+PsnMgrService/PsnMgr/App_Data/kq-files/

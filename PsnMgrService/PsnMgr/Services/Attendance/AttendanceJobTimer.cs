@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Threading;
 
 namespace PsnMgrService.Services.Attendance
@@ -22,6 +22,7 @@ namespace PsnMgrService.Services.Attendance
                 {
                     while (AttendanceSchedules.ProcessPendingJobs()) { }
                     while (AttendanceExceptionJobs.ProcessPendingJobs()) { }
+                    while (AttendanceDataJobs.ProcessPendingJobs()) { }
                 }
                 catch
                 {

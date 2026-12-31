@@ -293,7 +293,7 @@ namespace PsnMgr.Controllers.Consume
         [HttpPatch]
         [Route("{wareId}/status")]
         [BsRequire("consume:menu:update", "consume:ware:update")]
-        public IHttpActionResult SetStatus(int wareId, string systemNo = null, ConsumeStatusRequest request = null)
+        public IHttpActionResult SetStatus(int wareId, string systemNo, ConsumeStatusRequest request)
         {
             if (request == null) return BsApi.BadRequest("请求内容不能为空");
             var system = NormSystem(systemNo);

@@ -92,8 +92,13 @@ namespace PsnMgr
         {
             byte[] raw = File.ReadAllBytes(path);
 
-            if (raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF)
-                return Encoding.UTF8.GetString(raw, 3, raw.Length - 3);
+            // 循环剥离全部前导 UTF-8 BOM：历史上出现过双 BOM，只剥一个会把 U+FEFF 带进 SQL 文本
+            int offset = 0;
+            while (raw.Length - offset >= 3
+                && raw[offset] == 0xEF && raw[offset + 1] == 0xBB && raw[offset + 2] == 0xBF)
+                offset += 3;
+            if (offset > 0)
+                return Encoding.UTF8.GetString(raw, offset, raw.Length - offset);
             if (raw.Length >= 2 && raw[0] == 0xFF && raw[1] == 0xFE)
                 return Encoding.Unicode.GetString(raw, 2, raw.Length - 2);
             if (raw.Length >= 2 && raw[0] == 0xFE && raw[1] == 0xFF)
@@ -153,8 +158,10 @@ namespace PsnMgr
                 {
                     foreach (var sql in statements)
                     {
-                        if (!string.IsNullOrWhiteSpace(sql))
-                            context.Database.ExecuteSqlCommand(sql);
+                        // 防御性去掉批首 U+FEFF，避免任何残留 BOM 进入 SQL Server
+                        var batch = sql.TrimStart('\uFEFF');
+                        if (!string.IsNullOrWhiteSpace(batch))
+                            context.Database.ExecuteSqlCommand(batch);
                     }
                     transaction.Commit();
                 }

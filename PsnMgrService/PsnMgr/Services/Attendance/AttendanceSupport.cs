@@ -17,7 +17,17 @@ namespace PsnMgrService.Services.Attendance
         public object Data { get; set; }
         public string Warning { get; set; }
 
+        /// <summary>同步导出/文件下载时的二进制内容（非空时控制器直接输出文件流）。</summary>
+        public byte[] FileBytes { get; set; }
+        public string FileName { get; set; }
+        public string ContentType { get; set; }
+
         public bool Ok { get { return Status >= 200 && Status < 400 && Code == "0"; } }
+
+        public static AttResult File(byte[] bytes, string fileName, string contentType)
+        {
+            return new AttResult { Status = 200, Code = "0", Message = "ok", FileBytes = bytes, FileName = fileName, ContentType = contentType ?? "application/octet-stream" };
+        }
 
         public static AttResult Success(object data, string warning = null, string message = "ok")
         {
@@ -150,6 +160,69 @@ namespace PsnMgrService.Services.Attendance
                 SqlSession.P("@u", userNo)) > 0;
         }
 
+        /// <summary>
+        /// 部门父子映射：优先按 Dept_No 编号前缀推导（每两位一级，与卡务中心 CardDepartmentsController /
+        /// OrgPermissionHelper.GetParentNo 一致）；仅当编号推导不出父级时才回退 BS_Parent_ID。
+        /// 当前库 BS_Parent_ID 普遍为 NULL，若只依赖该列会导致选上级部门时带不出下级人员。
+        /// </summary>
+        public static Dictionary<int, List<int>> DeptChildrenMap(SqlSession db)
+        {
+            var rows = db.QueryRows("SELECT Dept_ID, Dept_No, BS_Parent_ID FROM dbo.ST_Department");
+            var byNo = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var r in rows)
+            {
+                var no = Trim(r["Dept_No"]);
+                var id = Int(r["Dept_ID"]);
+                if (no.Length > 0 && id > 0 && !byNo.ContainsKey(no)) byNo[no] = id;
+            }
+            var children = new Dictionary<int, List<int>>();
+            foreach (var r in rows)
+            {
+                var id = Int(r["Dept_ID"]);
+                if (id <= 0) continue;
+                var no = Trim(r["Dept_No"]);
+                var parentId = 0;
+                if (no.Length > 2)
+                {
+                    var parentNo = no.Substring(0, no.Length - 2);
+                    int mapped;
+                    if (byNo.TryGetValue(parentNo, out mapped) && mapped != id) parentId = mapped;
+                }
+                if (parentId <= 0)
+                {
+                    var cached = NInt(r["BS_Parent_ID"]) ?? 0;
+                    if (cached > 0 && cached != id) parentId = cached;
+                }
+                if (parentId <= 0) continue;
+                List<int> list;
+                if (!children.TryGetValue(parentId, out list))
+                {
+                    list = new List<int>();
+                    children[parentId] = list;
+                }
+                list.Add(id);
+            }
+            return children;
+        }
+
+        /// <summary>展开给定部门及其所有下级部门（含数据范围），口径与部门树一致。</summary>
+        public static HashSet<int> DeptSubtreeSet(SqlSession db, IEnumerable<int> rootIds)
+        {
+            var children = DeptChildrenMap(db);
+            var set = new HashSet<int>();
+            var queue = new Queue<int>();
+            if (rootIds != null)
+                foreach (var id in rootIds) if (id > 0 && set.Add(id)) queue.Enqueue(id);
+            while (queue.Count > 0)
+            {
+                var current = queue.Dequeue();
+                List<int> list;
+                if (!children.TryGetValue(current, out list)) continue;
+                foreach (var child in list) if (set.Add(child)) queue.Enqueue(child);
+            }
+            return set;
+        }
+
         /// <summary>数据范围：管理员不受限；其他用户取 ST_DeptRight(Check_State=0) 并按部门树向下展开。</summary>
         public static HashSet<int> AllowedDeptIds(SqlSession db, string userNo, out bool unrestricted)
         {
@@ -164,22 +237,7 @@ namespace PsnMgrService.Services.Attendance
                 .Select(r => Int(r["Dept_ID"])).Where(id => id > 0).ToList();
             if (explicitIds.Count == 0) return set;
 
-            var depts = db.QueryRows("SELECT Dept_ID AS DeptId, BS_Parent_ID AS ParentId FROM dbo.ST_Department")
-                .Select(r => new AttDeptInfo { DeptId = Int(r["DeptId"]), ParentId = NInt(r["ParentId"]) }).ToList();
-            var children = depts.GroupBy(d => d.ParentId ?? 0).ToDictionary(g => g.Key, g => g.Select(x => x.DeptId).ToList());
-            var queue = new Queue<int>(explicitIds);
-            foreach (var id in explicitIds) set.Add(id);
-            while (queue.Count > 0)
-            {
-                var current = queue.Dequeue();
-                List<int> list;
-                if (!children.TryGetValue(current, out list)) continue;
-                foreach (var child in list)
-                {
-                    if (set.Add(child)) queue.Enqueue(child);
-                }
-            }
-            return set;
+            return DeptSubtreeSet(db, explicitIds);
         }
 
         public static bool InScope(int deptId, HashSet<int> allowed, bool unrestricted)

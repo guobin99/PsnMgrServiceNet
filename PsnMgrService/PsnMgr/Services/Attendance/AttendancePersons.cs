@@ -193,20 +193,7 @@ SELECT p.Person_ID, p.Class_No, p.Worktime_Mode, p.Overtime_Mode, p.Rest_Mode, p
 
         private static HashSet<int> DeptSubtree(SqlSession db, int deptId)
         {
-            var depts = db.QueryRows("SELECT Dept_ID, BS_Parent_ID FROM dbo.ST_Department")
-                .Select(r => new { Id = Att.Int(r["Dept_ID"]), Parent = Att.NInt(r["BS_Parent_ID"]) }).ToList();
-            var children = depts.GroupBy(d => d.Parent ?? 0).ToDictionary(g => g.Key, g => g.Select(x => x.Id).ToList());
-            var set = new HashSet<int>();
-            var queue = new Queue<int>();
-            queue.Enqueue(deptId); set.Add(deptId);
-            while (queue.Count > 0)
-            {
-                var current = queue.Dequeue();
-                List<int> list;
-                if (!children.TryGetValue(current, out list)) continue;
-                foreach (var child in list) if (set.Add(child)) queue.Enqueue(child);
-            }
-            return set;
+            return Att.DeptSubtreeSet(db, new[] { deptId });
         }
 
         private static string LastSyncTime(SqlSession db)
